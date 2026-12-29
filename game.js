@@ -163,6 +163,18 @@
         { rx: 0.50, ry: 0.30, radius: 26, pattern: "zigzag", speedX: 1.1, ampX: 185, ampY: 26, phase: 0.2, bonus: 2.4, isBonus: true },
       ],
     },
+    {
+      label: "Round 6: Turbo Arena",
+      shots: 7,
+      timeLimit: 36,
+      blocker: true,
+      targets: [
+        { rx: 0.18, ry: 0.44, radius: 27, pattern: "vertical", speedY: 2.55, ampY: 58, phase: 0, bonus: 2.0 },
+        { rx: 0.82, ry: 0.44, radius: 27, pattern: "vertical", speedY: 2.55, ampY: 58, phase: Math.PI, bonus: 2.0 },
+        { rx: 0.50, ry: 0.28, radius: 26, pattern: "horizontal", speedX: 2.75, ampX: 215, phase: 0.3, bonus: 2.2 },
+        { rx: 0.50, ry: 0.62, radius: 25, pattern: "figure8", speedX: 2.05, ampX: 195, speedY: 2.05, ampY: 42, phase: 1.1, bonus: 2.6, isBonus: true },
+      ],
+    },
   ];
 
   // ---------------------------------------------------------------------------
@@ -234,6 +246,7 @@
   const timerCard = document.getElementById("timerCard");
   const hudBalls = document.getElementById("hudBalls");
   const objectiveText = document.getElementById("objectiveText");
+  const roundObjective = document.getElementById("roundObjective");
 
   const startOverlay = document.getElementById("startOverlay");
   const levelCompleteOverlay = document.getElementById("levelCompleteOverlay");
@@ -244,6 +257,7 @@
 
   const btnStart = document.getElementById("btnStart");
   const btnTutorial = document.getElementById("btnTutorial");
+  const btnChallenge = document.getElementById("btnChallenge");
   const btnNextLevel = document.getElementById("btnNextLevel");
   const btnPlayAgain = document.getElementById("btnPlayAgain");
 
@@ -426,6 +440,7 @@
   const state = {
     phase: "menu", // menu | aim | charge | flight | roundTransition | gameover
     tutorialMode: false,
+    challengeMode: false,
     roundIndex: 0,
     score: 0,
     roundScore: 0,
@@ -488,6 +503,18 @@
 
     // Net ripple effect
     netRipple: { x: GOAL.centerX, y: GOAL.top + 100, strength: 0, time: 0 },
+
+    // Moving goalie blocker (active in Challenge Arena & Round 6+)
+    blocker: {
+      active: false,
+      x: GOAL.centerX,
+      y: GOAL.bottom - 58,
+      width: 66,
+      height: 112,
+      speed: 1.8,
+      ampX: 215,
+      hitFlash: 0,
+    },
 
     // Player (striker) state
     player: {
@@ -564,6 +591,8 @@
 
   function loadTutorialLevel() {
     state.tutorialMode = true;
+    state.challengeMode = false;
+    state.blocker.active = false;
     state.roundIndex = 0;
     state.roundScore = 0;
     state.shotsLeft = TUTORIAL_LEVEL.shots;
@@ -608,14 +637,23 @@
     state.roundIndex = index;
     const def = ROUNDS[index % ROUNDS.length];
     const loopCount = Math.floor(index / ROUNDS.length);
-    const speedBoost = 1 + loopCount * 0.2;
-    const radiusScale = Math.max(0.76, 1 - loopCount * 0.08);
+    const challengeSpeed = state.challengeMode ? 1.48 : 1.0;
+    const challengeRadius = state.challengeMode ? 0.88 : 1.0;
+    const speedBoost = (1 + loopCount * 0.22) * challengeSpeed;
+    const radiusScale = Math.max(0.72, (1 - loopCount * 0.08) * challengeRadius);
 
     state.roundScore = 0;
     state.shotsLeft = def.shots;
-    state.roundTimeLimit = Math.max(25, (def.timeLimit || 35) - loopCount * 3);
+    const baseTime = def.timeLimit || 35;
+    state.roundTimeLimit = Math.max(22, Math.round((state.challengeMode ? baseTime * 0.82 : baseTime) - loopCount * 3));
     state.timeLeft = state.roundTimeLimit;
     state.lastTickSecond = Math.ceil(state.timeLeft);
+
+    // Enable moving blocker shield in Challenge Arena or Round 6+
+    state.blocker.active = Boolean(state.challengeMode || def.blocker || loopCount > 0);
+    state.blocker.speed = state.challengeMode ? 2.15 + loopCount * 0.25 : 1.7 + loopCount * 0.2;
+    state.blocker.width = state.challengeMode ? 72 : 62;
+    state.blocker.hitFlash = 0;
     state.targets = def.targets.map((t, i) => {
       const baseX = GOAL.left + GOAL.width * t.rx;
       const baseY = GOAL.top + GOAL.height * t.ry;
@@ -663,10 +701,15 @@
       return;
     }
 
+    if (roundObjective) {
+      roundObjective.classList.toggle("challenge-active", state.challengeMode && !state.tutorialMode);
+    }
+
     const def = ROUNDS[state.roundIndex % ROUNDS.length];
     const loopCount = Math.floor(state.roundIndex / ROUNDS.length);
     const aliveCount = state.targets.filter((t) => t.alive).length;
-    const prefix = loopCount > 0 ? `Overtime Round ${state.roundIndex + 1}` : def.label;
+    const modeTag = state.challengeMode ? "🔥 CHALLENGE • " : "";
+    const prefix = loopCount > 0 ? `${modeTag}Overtime ${state.roundIndex + 1}` : `${modeTag}${def.label}`;
     objectiveText.textContent =
       aliveCount > 0
         ? `${prefix} — ${aliveCount} target${aliveCount === 1 ? "" : "s"} left`
@@ -789,10 +832,49 @@
     updateHUD();
   }
 
+  function startChallengeArena() {
+    sfx.unlock();
+    sfx.playWhistle();
+    loop.paused = false;
+    state.challengeMode = true;
+
+    state.score = 0;
+    state.roundScore = 0;
+    state.displayScore = 0;
+    state.scoreHistory = [];
+    state.streak = 0;
+    state.totalShots = 0;
+    state.hits = 0;
+    state.bullseyes = 0;
+    state.particles.length = 0;
+    state.shockwaves.length = 0;
+    state.popups.length = 0;
+    state.hitstopTimer = 0;
+    state.lastCollision = null;
+    state.curve = 0;
+    state.aimX = GOAL.centerX;
+    state.aimY = GOAL.top + GOAL.height * 0.45;
+
+    startOverlay.hidden = true;
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
+    gameOverOverlay.hidden = true;
+    roundBanner.hidden = true;
+
+    // Launch straight into fast multi-pattern Arena Round 3/6 style!
+    loadRound(2);
+    state.phase = "aim";
+    updateHUD();
+    showRoundBanner("CHALLENGE ARENA", "Fast Targets!");
+    window.setTimeout(() => {
+      if (state.phase === "aim") hideRoundBanner();
+    }, 1150);
+  }
+
   function startNewGame() {
     sfx.unlock();
     sfx.playWhistle();
     loop.paused = false;
+    state.challengeMode = false;
 
     state.score = 0;
     state.roundScore = 0;
@@ -1287,6 +1369,7 @@
 
   btnStart.addEventListener("click", startNewGame);
   if (btnTutorial) btnTutorial.addEventListener("click", startTutorial);
+  if (btnChallenge) btnChallenge.addEventListener("click", startChallengeArena);
   if (btnNextLevel) btnNextLevel.addEventListener("click", advanceToNextLevel);
   btnPlayAgain.addEventListener("click", startNewGame);
   btnRestart.addEventListener("click", startNewGame);
@@ -1410,6 +1493,40 @@
       );
       updateHUD();
       return;
+    }
+
+    // 2.5 Check moving goalie blocker shield (active in Challenge Arena & Round 6+)
+    if (state.blocker.active) {
+      const bl = state.blocker;
+      const halfW = bl.width / 2;
+      const topY = bl.y - bl.height / 2;
+      const botY = bl.y + bl.height / 2;
+      if (
+        bx >= bl.x - halfW - r * 0.4 &&
+        bx <= bl.x + halfW + r * 0.4 &&
+        by >= topY - r * 0.3 &&
+        by <= botY + r * 0.3
+      ) {
+        b.outcome = "post";
+        b.postVx = (bx >= bl.x ? 1 : -1) * (190 + Math.random() * 90);
+        b.postVy = -140;
+        bl.hitFlash = 0.32;
+        state.streak = 0;
+        state.lastCollision = {
+          type: "blocker",
+          contactX: Math.round(bx),
+          contactY: Math.round(by),
+          points: 0,
+          timestamp: Date.now(),
+        };
+        sfx.playPost();
+        triggerShake(9, 0.2);
+        spawnShockwave(bx, by, 58, "#ff5b6e");
+        spawnParticles(bx, by, 20, ["#ff5b6e", "#ffcf4d", "#ffffff"], 290);
+        spawnPopup(bx, by - 26, "BLOCKED!", "#ff5b6e", 1.18);
+        updateHUD();
+        return;
+      }
     }
 
     // 3. Ball crossed inside the goal mouth — ripple the net
@@ -1660,6 +1777,14 @@
       }
     }
 
+    // Update moving goalie blocker (Challenge Arena & Round 6+)
+    if (state.blocker.active) {
+      state.blocker.x = GOAL.centerX + Math.sin(state.elapsed * state.blocker.speed) * state.blocker.ampX;
+      if (state.blocker.hitFlash > 0) {
+        state.blocker.hitFlash = Math.max(0, state.blocker.hitFlash - dt);
+      }
+    }
+
     // Net ripple decay
     if (state.netRipple.strength > 0.05) {
       state.netRipple.time += dt;
@@ -1867,27 +1992,34 @@
     }
     ctx.globalAlpha = 1;
 
-    // LED perimeter advertising boards behind goal
+    // LED perimeter advertising boards behind goal (crimson-gold in Challenge Arena!)
     const boardY = 236;
     const boardH = 26;
     const boardGrad = ctx.createLinearGradient(0, boardY, WIDTH, boardY);
-    boardGrad.addColorStop(0, "#0b2e26");
-    boardGrad.addColorStop(0.5, "#114d3d");
-    boardGrad.addColorStop(1, "#0b2e26");
+    if (state.challengeMode) {
+      boardGrad.addColorStop(0, "#3b0c16");
+      boardGrad.addColorStop(0.5, "#6b1526");
+      boardGrad.addColorStop(1, "#3b0c16");
+    } else {
+      boardGrad.addColorStop(0, "#0b2e26");
+      boardGrad.addColorStop(0.5, "#114d3d");
+      boardGrad.addColorStop(1, "#0b2e26");
+    }
     ctx.fillStyle = boardGrad;
     ctx.fillRect(0, boardY, WIDTH, boardH);
 
     // Board stripe accents
-    ctx.fillStyle = "rgba(56, 232, 158, 0.22)";
+    ctx.fillStyle = state.challengeMode ? "rgba(255, 91, 110, 0.28)" : "rgba(56, 232, 158, 0.22)";
     for (let x = 20; x < WIDTH; x += 160) {
       ctx.fillRect(x, boardY + 4, 84, boardH - 8);
     }
-    ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
+    ctx.fillStyle = state.challengeMode ? "rgba(255, 224, 178, 0.85)" : "rgba(255, 255, 255, 0.65)";
     ctx.font = "800 11px 'Segoe UI', system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    const boardText = state.challengeMode ? "CHALLENGE ARENA" : "TARGET SOCCER";
     for (let x = 140; x < WIDTH; x += 320) {
-      ctx.fillText("TARGET SOCCER", x, boardY + boardH / 2 + 1);
+      ctx.fillText(boardText, x, boardY + boardH / 2 + 1);
     }
   }
 
@@ -2506,6 +2638,67 @@
     }
   }
 
+  function drawBlocker() {
+    if (!state.blocker.active) return;
+    const bl = state.blocker;
+    const x = bl.x;
+    const y = bl.y;
+    const hw = bl.width / 2;
+    const topY = y - bl.height / 2;
+    const flash = bl.hitFlash > 0;
+
+    // Ground rail track along goal line
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 91, 110, 0.35)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(GOAL.centerX - bl.ampX - 18, GOAL.bottom - 2);
+    ctx.lineTo(GOAL.centerX + bl.ampX + 18, GOAL.bottom - 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Contact shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
+    ctx.beginPath();
+    ctx.ellipse(x, GOAL.bottom + 2, hw + 6, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Defender / goalkeeper blocker cutout silhouette
+    const bodyGrad = ctx.createLinearGradient(x - hw, topY, x + hw, GOAL.bottom);
+    if (flash) {
+      bodyGrad.addColorStop(0, "#ffffff");
+      bodyGrad.addColorStop(1, "#ffcf4d");
+    } else {
+      bodyGrad.addColorStop(0, "#ff5b6e");
+      bodyGrad.addColorStop(0.55, "#b32238");
+      bodyGrad.addColorStop(1, "#52101d");
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = flash ? "#fff6c2" : "rgba(255, 224, 228, 0.72)";
+    ctx.lineWidth = 2.5;
+    roundRect(ctx, x - hw, topY + 24, bl.width, bl.height - 24, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Helmet / head top
+    ctx.beginPath();
+    ctx.arc(x, topY + 14, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisp warning chevron stripe across torso
+    ctx.fillStyle = flash ? "#ff5b6e" : "#ffcf4d";
+    ctx.fillRect(x - hw + 8, topY + 52, bl.width - 16, 8);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.font = "900 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("GK", x, topY + 80);
+
+    ctx.restore();
+  }
+
   function drawGoalFrame() {
     const pw = GOAL.postWidth;
     const ch = GOAL.crossbarHeight;
@@ -3122,6 +3315,7 @@
     drawPitch();
     drawGoalBackAndNet();
     drawTargets();
+    drawBlocker();
     drawGoalFrame();
     drawAimPreviewAndReticle();
     drawBallTrail();
@@ -3288,7 +3482,9 @@
     isInsideField,
     isInsideGoal,
     isTutorialMode: () => state.tutorialMode,
+    isChallengeMode: () => state.challengeMode,
     startTutorial,
+    startChallengeArena,
     advanceToNextLevel,
     getLastLevelSummary: () => (state.lastLevelSummary ? { ...state.lastLevelSummary } : null),
     getPlayerState: () => ({ ...state.player }),
