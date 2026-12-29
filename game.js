@@ -82,10 +82,59 @@
   ];
 
   // ---------------------------------------------------------------------------
-  // DOM Elements
+  // DOM Elements & Canvas Initialization (HiDPI / DPR-aware)
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById("gameCanvas");
-  const ctx = canvas.getContext("2d");
+  if (!canvas) {
+    console.error("Target Soccer: #gameCanvas element not found.");
+    return;
+  }
+
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) {
+    console.error("Target Soccer: 2D canvas rendering context is unavailable.");
+    return;
+  }
+
+  const canvasMetrics = {
+    dpr: 1,
+    scaleX: 1,
+    scaleY: 1,
+    pixelWidth: WIDTH,
+    pixelHeight: HEIGHT,
+  };
+
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const cssWidth = rect.width || WIDTH;
+    const cssHeight = rect.height || HEIGHT;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const targetW = Math.max(1, Math.round(cssWidth * dpr));
+    const targetH = Math.max(1, Math.round(cssHeight * dpr));
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    canvasMetrics.dpr = dpr;
+    canvasMetrics.pixelWidth = targetW;
+    canvasMetrics.pixelHeight = targetH;
+    canvasMetrics.scaleX = targetW / WIDTH;
+    canvasMetrics.scaleY = targetH / HEIGHT;
+
+    ctx.setTransform(canvasMetrics.scaleX, 0, 0, canvasMetrics.scaleY, 0, 0);
+  }
+
+  function initCanvas() {
+    resizeCanvas();
+    window.addEventListener("resize", resizeCanvas);
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(resizeCanvas);
+      ro.observe(canvas);
+    }
+  }
 
   const hudRound = document.getElementById("hudRound");
   const hudScore = document.getElementById("hudScore");
@@ -1562,6 +1611,10 @@
   }
 
   function render() {
+    // Re-apply DPR transform and clear full logical canvas every frame
+    ctx.setTransform(canvasMetrics.scaleX, 0, 0, canvasMetrics.scaleY, 0, 0);
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
     ctx.save();
     if (state.shakeTime > 0) {
       const sx = (Math.random() - 0.5) * 2 * state.shakeStrength;
@@ -1583,20 +1636,87 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Main Loop
+  // Game Animation Loop (requestAnimationFrame + delta time + tab visibility)
   // ---------------------------------------------------------------------------
-  let lastTime = performance.now();
+  const MAX_DT = 0.05;
+  const loop = {
+    rafId: null,
+    running: false,
+    pausedByVisibility: false,
+    lastTime: 0,
+    fps: 0,
+    frameCount: 0,
+    _fpsSamples: 0,
+    _fpsTimer: 0,
+  };
 
-  function frame(now) {
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
-    lastTime = now;
+  function tick(now) {
+    if (!loop.running) return;
+
+    const rawDt = (now - loop.lastTime) / 1000;
+    loop.lastTime = now;
+    const dt = Math.max(0, Math.min(MAX_DT, rawDt));
+
+    loop.frameCount += 1;
+    loop._fpsSamples += 1;
+    loop._fpsTimer += rawDt;
+    if (loop._fpsTimer >= 0.5) {
+      loop.fps = Math.round(loop._fpsSamples / loop._fpsTimer);
+      loop._fpsSamples = 0;
+      loop._fpsTimer = 0;
+    }
+
     update(dt);
     render();
-    requestAnimationFrame(frame);
+    loop.rafId = requestAnimationFrame(tick);
   }
 
-  // Initial setup so the live pitch renders nicely behind the Start overlay
+  function startLoop() {
+    if (loop.running) return;
+    loop.running = true;
+    loop.lastTime = performance.now();
+    loop.rafId = requestAnimationFrame(tick);
+  }
+
+  function stopLoop() {
+    loop.running = false;
+    if (loop.rafId !== null) {
+      cancelAnimationFrame(loop.rafId);
+      loop.rafId = null;
+    }
+  }
+
+  // Pause animation updates when browser tab is hidden to prevent delta spikes
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (loop.running) {
+        loop.pausedByVisibility = true;
+        stopLoop();
+      }
+    } else if (loop.pausedByVisibility) {
+      loop.pausedByVisibility = false;
+      startLoop();
+    }
+  });
+
+  // Optional debug / inspection handle for Phase 4 verification
+  window.TargetSoccerEngine = {
+    getCanvasMetrics: () => ({ ...canvasMetrics }),
+    getLoopStats: () => ({
+      running: loop.running,
+      fps: loop.fps,
+      frameCount: loop.frameCount,
+      logicalSize: { width: WIDTH, height: HEIGHT },
+    }),
+    resizeCanvas,
+    startLoop,
+    stopLoop,
+  };
+
+  // Initialize canvas, load initial round, and launch animation loop
+  initCanvas();
   loadRound(0);
   updateHUD();
-  requestAnimationFrame(frame);
+  render();
+  startLoop();
 })();
