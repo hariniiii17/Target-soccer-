@@ -3001,6 +3001,45 @@
     ctx.fillRect(GOAL.left - pw / 2, GOAL.top - ch / 2, GOAL.width + pw, ch);
   }
 
+  function detectShotInterception(bx, by, radius = BALL.goalRadius) {
+    if (state.blocker.active) {
+      const bl = state.blocker;
+      const halfW = bl.width / 2;
+      const topY = bl.y - bl.height / 2;
+      const botY = bl.y + bl.height / 2;
+      if (
+        bx >= bl.x - halfW - radius * 0.4 &&
+        bx <= bl.x + halfW + radius * 0.4 &&
+        by >= topY - radius * 0.3 &&
+        by <= botY + radius * 0.3
+      ) {
+        return { type: "blocker", label: "BLOCKED", color: "#ff5b6e" };
+      }
+    }
+
+    for (const obs of state.obstacles) {
+      if (obs.type === "wall") {
+        const hw = obs.width / 2;
+        const hh = obs.height / 2;
+        if (
+          bx >= obs.x - hw - radius * 0.4 &&
+          bx <= obs.x + hw + radius * 0.4 &&
+          by >= obs.y - hh - radius * 0.3 &&
+          by <= obs.y + hh + radius * 0.3
+        ) {
+          return { type: "wall", label: "WALL", color: "#ffcf4d" };
+        }
+      } else if (obs.type === "hazard") {
+        const dist = Math.hypot(bx - obs.x, by - obs.y);
+        if (dist <= obs.radius + radius * 0.55) {
+          return { type: "hazard", label: `HAZARD -${obs.penalty}`, color: "#ff5b6e" };
+        }
+      }
+    }
+
+    return null;
+  }
+
   function drawAimPreviewAndReticle() {
     if (state.phase !== "aim" && state.phase !== "charge") return;
 
@@ -3028,9 +3067,16 @@
     const endX = state.aimX;
     const endY = state.aimY + previewYOffset;
 
+    // Live combined check: will this shot hit a blocker, wall, or moving hazard?
+    const intercept = detectShotInterception(endX, endY, BALL.goalRadius);
+
     ctx.save();
-    ctx.strokeStyle = isCharging ? "rgba(255, 207, 77, 0.58)" : "rgba(56, 232, 158, 0.38)";
-    ctx.lineWidth = isCharging ? 3 : 2.5;
+    ctx.strokeStyle = intercept
+      ? "rgba(255, 91, 110, 0.72)"
+      : isCharging
+        ? "rgba(255, 207, 77, 0.58)"
+        : "rgba(56, 232, 158, 0.38)";
+    ctx.lineWidth = isCharging || intercept ? 3 : 2.5;
     ctx.setLineDash([7, 9]);
     ctx.beginPath();
     const steps = 22;
@@ -3050,6 +3096,19 @@
       else ctx.lineTo(px, py);
     }
     ctx.stroke();
+
+    // Small warning chip right above the reticle when shot line is blocked/hazardous
+    if (intercept) {
+      ctx.setLineDash([]);
+      ctx.font = "900 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillStyle = intercept.color;
+      ctx.strokeStyle = "rgba(8, 16, 24, 0.88)";
+      ctx.lineWidth = 3.5;
+      ctx.strokeText(`⚠ ${intercept.label}`, endX, endY - 26);
+      ctx.fillText(`⚠ ${intercept.label}`, endX, endY - 26);
+    }
     ctx.restore();
 
     // Directional kick launch arrow anchored at the ball (scales with power)
@@ -3805,6 +3864,19 @@
         height: o.height,
         radius: o.radius,
       })),
+    previewShot: () => {
+      const intercept = detectShotInterception(state.aimX, state.aimY, BALL.goalRadius);
+      const targetHit = detectBallTargetCollisions(state.aimX, state.aimY, BALL.goalRadius);
+      return {
+        aimX: Math.round(state.aimX),
+        aimY: Math.round(state.aimY),
+        curve: Number(state.curve.toFixed(2)),
+        intercept,
+        targetHit: targetHit
+          ? { targetId: targetHit.target.id, zone: targetHit.zone, basePoints: targetHit.basePoints }
+          : null,
+      };
+    },
     checkCollisionAt: (x, y, radius = BALL.goalRadius) => {
       const hit = detectBallTargetCollisions(x, y, radius);
       if (!hit) return null;
