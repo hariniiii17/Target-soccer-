@@ -419,9 +419,14 @@
     // Active entities
     targets: [],
     particles: [],
+    shockwaves: [],
     popups: [],
     trail: [],
     crowdLights: [],
+
+    // Collision & hit-juice state
+    hitstopTimer: 0,
+    lastCollision: null,
 
     // Net ripple effect
     netRipple: { x: GOAL.centerX, y: GOAL.top + 100, strength: 0, time: 0 },
@@ -640,7 +645,10 @@
     state.hits = 0;
     state.bullseyes = 0;
     state.particles.length = 0;
+    state.shockwaves.length = 0;
     state.popups.length = 0;
+    state.hitstopTimer = 0;
+    state.lastCollision = null;
     state.aimX = GOAL.centerX;
     state.aimY = GOAL.top + GOAL.height * 0.45;
 
@@ -728,6 +736,18 @@
       life: 1.0,
       maxLife: 1.05,
       vy: -56,
+    });
+  }
+
+  function spawnShockwave(x, y, maxRadius, color = "#38f0a4") {
+    state.shockwaves.push({
+      x,
+      y,
+      radius: 8,
+      maxRadius,
+      color,
+      life: 0.36,
+      maxLife: 0.36,
     });
   }
 
@@ -997,6 +1017,69 @@
   // ---------------------------------------------------------------------------
   // Physics & Collision Resolution
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // Collision Detection Module (Goalposts, Goal Mouth & Concentric Targets)
+  // ---------------------------------------------------------------------------
+  function checkGoalpostCollision(bx, by, radius) {
+    const postThreshold = GOAL.postWidth * 0.72 + radius * 0.45;
+    const barThreshold = GOAL.crossbarHeight * 0.72 + radius * 0.45;
+
+    if (Math.abs(bx - GOAL.left) < postThreshold && by >= GOAL.top - 8 && by <= GOAL.bottom + 8) {
+      return { hit: true, part: "leftPost" };
+    }
+    if (Math.abs(bx - GOAL.right) < postThreshold && by >= GOAL.top - 8 && by <= GOAL.bottom + 8) {
+      return { hit: true, part: "rightPost" };
+    }
+    if (Math.abs(by - GOAL.top) < barThreshold && bx >= GOAL.left - 8 && bx <= GOAL.right + 8) {
+      return { hit: true, part: "crossbar" };
+    }
+    return { hit: false, part: null };
+  }
+
+  function classifyHitZone(ratio) {
+    if (ratio <= 0.28) {
+      return { zone: "bullseye", basePoints: 250, callout: "BULLSEYE!", color: "#ffcf4d", isBullseye: true };
+    }
+    if (ratio <= 0.56) {
+      return { zone: "inner", basePoints: 150, callout: "GREAT SHOT!", color: "#38f0a4", isBullseye: false };
+    }
+    if (ratio <= 0.82) {
+      return { zone: "middle", basePoints: 100, callout: "SOLID HIT!", color: "#7df8c4", isBullseye: false };
+    }
+    return { zone: "outer", basePoints: 50, callout: "EDGE HIT!", color: "#e8f4fa", isBullseye: false };
+  }
+
+  function detectBallTargetCollisions(bx, by, ballRadius) {
+    const hitAllowance = ballRadius * 0.65;
+    let bestHit = null;
+
+    for (const target of state.targets) {
+      if (!target.alive) continue;
+      const dx = bx - target.x;
+      const dy = by - target.y;
+      const dist = Math.hypot(dx, dy);
+      const hitRadius = target.radius + hitAllowance;
+
+      if (dist <= hitRadius && (!bestHit || dist < bestHit.distance)) {
+        const nx = dist > 0.001 ? dx / dist : 0;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const ratio = Math.min(1, dist / Math.max(1, target.radius));
+        const grade = classifyHitZone(ratio);
+
+        bestHit = {
+          target,
+          distance: dist,
+          ratio,
+          contactX: target.x + nx * Math.min(dist, target.radius),
+          contactY: target.y + ny * Math.min(dist, target.radius),
+          ...grade,
+        };
+      }
+    }
+
+    return bestHit;
+  }
+
   function resolveGoalPlaneCrossing() {
     const b = state.ball;
     b.resolved = true;
@@ -1005,46 +1088,45 @@
     const by = b.targetY;
     const r = BALL.goalRadius;
 
-    // Check crossbar / goalposts first (forgiving inner edge so great shots stay in)
-    const hitLeftPost =
-      Math.abs(bx - GOAL.left) < GOAL.postWidth * 0.72 + r * 0.45 &&
-      by >= GOAL.top - 8 &&
-      by <= GOAL.bottom + 8;
-    const hitRightPost =
-      Math.abs(bx - GOAL.right) < GOAL.postWidth * 0.72 + r * 0.45 &&
-      by >= GOAL.top - 8 &&
-      by <= GOAL.bottom + 8;
-    const hitCrossbar =
-      Math.abs(by - GOAL.top) < GOAL.crossbarHeight * 0.72 + r * 0.45 &&
-      bx >= GOAL.left - 8 &&
-      bx <= GOAL.right + 8;
-
-    if (hitLeftPost || hitRightPost || hitCrossbar) {
+    // 1. Check crossbar & goalpost collisions first
+    const postHit = checkGoalpostCollision(bx, by, r);
+    if (postHit.hit) {
       b.outcome = "post";
       b.postVx = (bx - GOAL.centerX) * 0.5 + (Math.random() - 0.5) * 160;
-      b.postVy = hitCrossbar ? -180 : -110;
+      b.postVy = postHit.part === "crossbar" ? -180 : -110;
       state.streak = 0;
+      state.lastCollision = {
+        type: "post",
+        part: postHit.part,
+        contactX: Math.round(bx),
+        contactY: Math.round(by),
+        points: 0,
+        timestamp: Date.now(),
+      };
       sfx.playPost();
       triggerShake(10, 0.24);
+      spawnShockwave(bx, by, 54, "#ffcf4d");
       spawnParticles(bx, by, 18, ["#ffffff", "#ffcf4d", "#d8e6ef"], 280);
-      spawnPopup(bx, by - 22, "POST!", "#ffcf4d", 1.15);
+      spawnPopup(bx, by - 22, postHit.part === "crossbar" ? "CROSSBAR!" : "POST!", "#ffcf4d", 1.15);
       updateHUD();
       return;
     }
 
-    const insideGoal =
-      bx > GOAL.left + 4 &&
-      bx < GOAL.right - 4 &&
-      by > GOAL.top + 4 &&
-      by < GOAL.bottom + 8;
-
-    if (!insideGoal) {
+    // 2. Check if ball stayed inside goal mouth boundaries
+    if (!isInsideGoal(bx, by)) {
       b.outcome = "miss";
       state.streak = 0;
+      state.lastCollision = {
+        type: "miss",
+        contactX: Math.round(bx),
+        contactY: Math.round(by),
+        points: 0,
+        timestamp: Date.now(),
+      };
       spawnPopup(
         Math.max(120, Math.min(WIDTH - 120, bx)),
         Math.max(120, Math.min(HEIGHT - 120, by - 16)),
-        "WIDE!",
+        by < GOAL.top ? "OVER!" : "WIDE!",
         "#ff7685",
         1.05
       );
@@ -1052,7 +1134,7 @@
       return;
     }
 
-    // Inside goal mouth
+    // 3. Ball crossed inside the goal mouth — ripple the net
     b.outcome = "goal";
     sfx.playNet();
     state.netRipple.x = bx;
@@ -1060,77 +1142,78 @@
     state.netRipple.strength = 14 + b.power * 10;
     state.netRipple.time = 0;
 
-    // Find closest living target hit
-    let hitTarget = null;
-    let bestDist = Infinity;
-    for (const target of state.targets) {
-      if (!target.alive) continue;
-      const dist = Math.hypot(bx - target.x, by - target.y);
-      if (dist <= target.radius + r * 0.65 && dist < bestDist) {
-        bestDist = dist;
-        hitTarget = target;
-      }
-    }
+    // 4. Check circle-circle collision against living targets
+    const hit = detectBallTargetCollisions(bx, by, r);
 
-    if (hitTarget) {
+    if (hit) {
+      const hitTarget = hit.target;
       hitTarget.alive = false;
       hitTarget.shatterTimer = 0.01;
       state.hits += 1;
       state.streak += 1;
-
-      const ratio = bestDist / hitTarget.radius;
-      let basePoints = 50;
-      let callout = "TARGET HIT!";
-      let color = "#38e89e";
-      let isBullseye = false;
-
-      if (ratio <= 0.34) {
-        basePoints = 200;
-        callout = "BULLSEYE!";
-        color = "#ffcf4d";
-        isBullseye = true;
-        state.bullseyes += 1;
-      } else if (ratio <= 0.68) {
-        basePoints = 100;
-        callout = "GREAT SHOT!";
-        color = "#63f5b8";
-      }
+      if (hit.isBullseye) state.bullseyes += 1;
 
       const multiplier = getStreakMultiplier();
       const bonusBoost = hitTarget.isBonus ? 1.5 : 1;
-      const awarded = Math.round(basePoints * hitTarget.bonus * bonusBoost * multiplier);
+      const awarded = Math.round(hit.basePoints * hitTarget.bonus * bonusBoost * multiplier);
       state.score += awarded;
       if (state.score > state.bestScore) {
         state.bestScore = state.score;
         saveBestScore(state.bestScore);
       }
 
-      sfx.playTargetHit(isBullseye || hitTarget.isBonus);
-      triggerShake(isBullseye || hitTarget.isBonus ? 9 : 5, isBullseye ? 0.22 : 0.14);
+      state.lastCollision = {
+        type: "target",
+        zone: hit.zone,
+        targetId: hitTarget.id,
+        targetPattern: hitTarget.pattern,
+        isBonus: hitTarget.isBonus,
+        distancePx: Number(hit.distance.toFixed(1)),
+        ratio: Number(hit.ratio.toFixed(2)),
+        contactX: Math.round(hit.contactX),
+        contactY: Math.round(hit.contactY),
+        points: awarded,
+        timestamp: Date.now(),
+      };
+
+      const bigHit = hit.isBullseye || hitTarget.isBonus;
+      if (bigHit) {
+        state.hitstopTimer = 0.045;
+      }
+
+      sfx.playTargetHit(bigHit);
+      triggerShake(bigHit ? 9 : 5, bigHit ? 0.22 : 0.14);
+      spawnShockwave(hit.contactX, hit.contactY, hitTarget.radius * (bigHit ? 2.1 : 1.7), bigHit ? "#ffcf4d" : hit.color);
       spawnParticles(
         hitTarget.x,
         hitTarget.y,
-        isBullseye || hitTarget.isBonus ? 38 : 22,
-        isBullseye || hitTarget.isBonus
-          ? ["#ffcf4d", "#fff1a8", "#38e89e", "#ffffff"]
-          : ["#38e89e", "#ff5b6e", "#ffffff"],
-        isBullseye ? 340 : 260
+        bigHit ? 38 : 22,
+        bigHit ? ["#ffcf4d", "#fff1a8", "#38e89e", "#ffffff"] : ["#38e89e", "#ff5b6e", "#ffffff"],
+        bigHit ? 340 : 260
       );
-      const label = hitTarget.isBonus ? `BONUS ${callout}` : callout;
+      const label = hitTarget.isBonus ? `BONUS ${hit.callout}` : hit.callout;
       spawnPopup(
         hitTarget.x,
         hitTarget.y - 26,
         `${label} +${awarded}`,
-        hitTarget.isBonus ? "#ffcf4d" : color,
-        isBullseye || hitTarget.isBonus ? 1.25 : 1.05
+        hitTarget.isBonus ? "#ffcf4d" : hit.color,
+        bigHit ? 1.25 : 1.05
       );
       if (multiplier >= 2) {
         spawnPopup(hitTarget.x, hitTarget.y - 60, `STREAK x${multiplier}`, "#ffcf4d", 0.9);
       }
       updateObjectiveText();
     } else {
-      // Ball hit the net without breaking a target
+      // Ball hit the net without colliding with any target
       state.streak = 0;
+      state.lastCollision = {
+        type: "net",
+        contactX: Math.round(bx),
+        contactY: Math.round(by),
+        points: 0,
+        timestamp: Date.now(),
+      };
+      spawnShockwave(bx, by, 38, "rgba(255, 255, 255, 0.7)");
       spawnPopup(bx, by - 20, "NO TARGET", "#dbe7f0", 0.95);
     }
 
@@ -1173,6 +1256,12 @@
   // Update Loop
   // ---------------------------------------------------------------------------
   function update(dt) {
+    // Brief impact freeze-frame (hitstop) for bullseyes & bonus collisions
+    if (state.hitstopTimer > 0) {
+      state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
+      return;
+    }
+
     state.elapsed += dt;
 
     // Keyboard reticle aiming (hold Shift for fine precision)
@@ -1341,6 +1430,18 @@
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vy += p.gravity * dt;
+    }
+
+    // Expanding collision shockwaves
+    for (let i = state.shockwaves.length - 1; i >= 0; i--) {
+      const sw = state.shockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        state.shockwaves.splice(i, 1);
+        continue;
+      }
+      const progress = 1 - sw.life / sw.maxLife;
+      sw.radius = 8 + (sw.maxRadius - 8) * (1 - Math.pow(1 - progress, 2));
     }
 
     // Score popups
@@ -1903,6 +2004,12 @@
       if (target.alive) drawTargetTrack(target);
     }
 
+    // Highlight target whose collision hitbox currently aligns with the reticle
+    const aimPreviewHit =
+      state.phase === "aim" || state.phase === "charge"
+        ? detectBallTargetCollisions(state.aimX, state.aimY, BALL.goalRadius)
+        : null;
+
     for (const target of state.targets) {
       if (!target.alive) {
         // Brief flash fade on shatter
@@ -1995,6 +2102,18 @@
       ctx.beginPath();
       ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Subtle collision lock-on ring when aim reticle overlaps this target's hitbox
+      if (aimPreviewHit && aimPreviewHit.target.id === target.id) {
+        ctx.save();
+        ctx.strokeStyle = aimPreviewHit.isBullseye ? "#ffcf4d" : "#38f0a4";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, r + 7, state.elapsed * 2.5, state.elapsed * 2.5 + Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Small "x1.5" bonus tag above golden targets
       if (target.isBonus) {
@@ -2559,6 +2678,19 @@
   }
 
   function drawParticlesAndPopups() {
+    // Expanding collision shockwaves
+    for (const sw of state.shockwaves) {
+      const alpha = Math.max(0, sw.life / sw.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 1.5 + alpha * 4.5;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const p of state.particles) {
       const alpha = Math.max(0, p.life / p.maxLife);
       ctx.globalAlpha = alpha;
@@ -2806,6 +2938,20 @@
         isBonus: t.isBonus,
         alive: t.alive,
       })),
+    getLastCollision: () => (state.lastCollision ? { ...state.lastCollision } : null),
+    checkCollisionAt: (x, y, radius = BALL.goalRadius) => {
+      const hit = detectBallTargetCollisions(x, y, radius);
+      if (!hit) return null;
+      return {
+        targetId: hit.target.id,
+        zone: hit.zone,
+        distancePx: Number(hit.distance.toFixed(1)),
+        ratio: Number(hit.ratio.toFixed(2)),
+        contactX: Math.round(hit.contactX),
+        contactY: Math.round(hit.contactY),
+        basePoints: hit.basePoints,
+      };
+    },
     setCurve,
     cancelCharge,
     resizeCanvas,
