@@ -312,9 +312,12 @@ body::before {
   bottom: clamp(6px, 1.8%, 14px);
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 24px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 5px 8px;
   padding: 6px 14px;
   border-radius: 999px;
   background: rgba(6, 16, 24, 0.72);
@@ -322,7 +325,7 @@ body::before {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
   pointer-events: none;
   z-index: 9;

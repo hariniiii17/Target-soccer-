@@ -387,7 +387,9 @@
     powerDir: 1,
     powerOscillating: false,
 
-    // Keyboard input flags
+    // Active input mode & keyboard flags
+    inputMode: "mouse", // mouse | keyboard | touch
+    chargeSource: null, // mouse | keyboard | touch | null
     keys: {
       ArrowLeft: false,
       ArrowRight: false,
@@ -397,6 +399,8 @@
       KeyD: false,
       KeyW: false,
       KeyS: false,
+      ShiftLeft: false,
+      ShiftRight: false,
     },
 
     // Active entities
@@ -669,18 +673,38 @@
     state.aimY = Math.max(BALL.minAimY, Math.min(BALL.maxAimY, y));
   }
 
-  function beginCharge() {
+  function clearAllKeys() {
+    for (const code of Object.keys(state.keys)) {
+      state.keys[code] = false;
+    }
+  }
+
+  function beginCharge(source = "mouse") {
     if (state.phase !== "aim" || loop.paused) return;
     sfx.unlock();
     state.phase = "charge";
+    state.chargeSource = source;
     state.power = 0.08;
     state.powerDir = 1;
     state.powerOscillating = true;
   }
 
+  function cancelCharge() {
+    if (state.phase !== "charge") return;
+    state.phase = "aim";
+    state.chargeSource = null;
+    state.powerOscillating = false;
+    state.power = 0;
+    state.powerDir = 1;
+    state.player.pose = "idle";
+    state.player.windup = 0;
+    spawnPopup(state.aimX, state.aimY - 24, "CANCELLED", "#dbe7f0", 0.85);
+  }
+
   function releaseShot() {
     if (state.phase !== "charge" || loop.paused) return;
     state.powerOscillating = false;
+    state.chargeSource = null;
 
     const p = Math.max(0.18, Math.min(1.0, state.power));
     state.shotsLeft = Math.max(0, state.shotsLeft - 1);
@@ -720,54 +744,100 @@
     sfx.playKick(p);
   }
 
+  // Suppress right-click menu on the pitch so right-click can cancel a shot
+  canvas.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+  });
+
   canvas.addEventListener("pointermove", (e) => {
+    if (loop.paused) return;
     if (state.phase === "aim" || state.phase === "charge") {
+      state.inputMode = e.pointerType === "touch" ? "touch" : "mouse";
       const pt = pointerToCanvas(e.clientX, e.clientY);
       clampAim(pt.x, pt.y);
     }
   });
 
   canvas.addEventListener("pointerdown", (e) => {
+    if (loop.paused) return;
+    // Right-click cancels an active charge without wasting a ball
+    if (e.button === 2 && e.pointerType === "mouse") {
+      cancelCharge();
+      return;
+    }
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    state.inputMode = e.pointerType === "touch" ? "touch" : "mouse";
     if (state.phase === "aim") {
       const pt = pointerToCanvas(e.clientX, e.clientY);
       clampAim(pt.x, pt.y);
-      canvas.setPointerCapture(e.pointerId);
-      beginCharge();
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+      beginCharge(state.inputMode);
     }
   });
 
-  canvas.addEventListener("pointerup", () => {
-    if (state.phase === "charge") {
+  canvas.addEventListener("pointerup", (e) => {
+    if (e.button === 2 && e.pointerType === "mouse") return;
+    if (state.phase === "charge" && state.chargeSource !== "keyboard") {
       releaseShot();
     }
   });
 
   canvas.addEventListener("pointercancel", () => {
-    if (state.phase === "charge") {
-      releaseShot();
+    if (state.phase === "charge" && state.chargeSource !== "keyboard") {
+      cancelCharge();
     }
   });
+
+  // Toggle sound helper (shared by button and M key)
+  function handleMuteToggle() {
+    sfx.unlock();
+    const muted = sfx.toggleMute();
+    muteIcon.textContent = muted ? "🔇" : "🔊";
+    btnMute.setAttribute("aria-pressed", String(muted));
+  }
 
   window.addEventListener("keydown", (e) => {
     if (e.code in state.keys) {
       state.keys[e.code] = true;
+      if (e.code.startsWith("Arrow") || e.code.startsWith("Key")) {
+        state.inputMode = "keyboard";
+      }
       e.preventDefault();
     }
-    if (e.code === "Space" && !e.repeat) {
+
+    if ((e.code === "Space" || e.code === "Enter") && !e.repeat) {
       e.preventDefault();
-      if (state.phase === "menu") {
+      if (state.phase === "menu" || state.phase === "gameover") {
         startNewGame();
-      } else if (state.phase === "aim") {
-        beginCharge();
+      } else if (state.phase === "aim" && !loop.paused) {
+        state.inputMode = "keyboard";
+        beginCharge("keyboard");
       }
     }
+
+    if (e.code === "Escape" && !e.repeat) {
+      if (state.phase === "charge") {
+        cancelCharge();
+      } else if (state.phase !== "menu" && state.phase !== "gameover") {
+        togglePause();
+      }
+    }
+
     if (e.code === "KeyR" && !e.repeat && state.phase !== "menu") {
       if (loop.paused) resumeLoop();
       startNewGame();
     }
+
     if (e.code === "KeyP" && !e.repeat && state.phase !== "menu" && state.phase !== "gameover") {
       togglePause();
+    }
+
+    if (e.code === "KeyM" && !e.repeat) {
+      handleMuteToggle();
     }
   });
 
@@ -775,20 +845,24 @@
     if (e.code in state.keys) {
       state.keys[e.code] = false;
     }
-    if (e.code === "Space" && state.phase === "charge") {
+    if ((e.code === "Space" || e.code === "Enter") && state.phase === "charge" && state.chargeSource === "keyboard") {
       e.preventDefault();
       releaseShot();
+    }
+  });
+
+  // Prevent stuck keys or stuck power charge when window loses focus
+  window.addEventListener("blur", () => {
+    clearAllKeys();
+    if (state.phase === "charge") {
+      cancelCharge();
     }
   });
 
   btnStart.addEventListener("click", startNewGame);
   btnPlayAgain.addEventListener("click", startNewGame);
   btnRestart.addEventListener("click", startNewGame);
-  btnMute.addEventListener("click", () => {
-    sfx.unlock();
-    const muted = sfx.toggleMute();
-    muteIcon.textContent = muted ? "🔇" : "🔊";
-  });
+  btnMute.addEventListener("click", handleMuteToggle);
 
   // ---------------------------------------------------------------------------
   // Physics & Collision Resolution
@@ -960,9 +1034,10 @@
   function update(dt) {
     state.elapsed += dt;
 
-    // Keyboard reticle aiming
+    // Keyboard reticle aiming (hold Shift for fine precision)
     if (state.phase === "aim" || state.phase === "charge") {
-      const aimSpeed = 420;
+      const fineAim = state.keys.ShiftLeft || state.keys.ShiftRight;
+      const aimSpeed = fineAim ? 190 : 440;
       let dx = 0;
       let dy = 0;
       if (state.keys.ArrowLeft || state.keys.KeyA) dx -= 1;
@@ -2293,6 +2368,14 @@
     isInsideGoal,
     getPlayerState: () => ({ ...state.player }),
     getBallState: () => ({ ...state.ball }),
+    getInputState: () => ({
+      mode: state.inputMode,
+      chargeSource: state.chargeSource,
+      aimX: Math.round(state.aimX),
+      aimY: Math.round(state.aimY),
+      keys: { ...state.keys },
+    }),
+    cancelCharge,
     resizeCanvas,
     startLoop,
     stopLoop,
