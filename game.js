@@ -378,6 +378,8 @@
     phase: "menu", // menu | aim | charge | flight | roundTransition | gameover
     roundIndex: 0,
     score: 0,
+    displayScore: 0,
+    scoreHistory: [],
     bestScore: loadBestScore(),
     streak: 0,
     shotsLeft: 5,
@@ -640,6 +642,8 @@
     loop.paused = false;
 
     state.score = 0;
+    state.displayScore = 0;
+    state.scoreHistory = [];
     state.streak = 0;
     state.totalShots = 0;
     state.hits = 0;
@@ -695,9 +699,54 @@
     gameOverOverlay.hidden = false;
   }
 
+  function calculateShotPoints(hit, curveOffset) {
+    const target = hit.target;
+    const multiplier = getStreakMultiplier();
+    const bonusBoost = target.isBonus ? 1.5 : 1;
+    const curlBoost = Math.abs(curveOffset) >= 35 ? 1.25 : 1;
+    const points = Math.round(hit.basePoints * target.bonus * bonusBoost * curlBoost * multiplier);
+
+    return {
+      points,
+      basePoints: hit.basePoints,
+      roundMultiplier: Number(target.bonus.toFixed(2)),
+      bonusBoost,
+      curlBoost,
+      streakMultiplier: multiplier,
+    };
+  }
+
+  function addPoints(amount, meta = {}) {
+    if (amount <= 0) return;
+    state.score += amount;
+    if (state.score > state.bestScore) {
+      state.bestScore = state.score;
+      saveBestScore(state.bestScore);
+    }
+
+    state.scoreHistory.push({
+      points: amount,
+      reason: meta.reason || "target",
+      zone: meta.zone || null,
+      streakMultiplier: meta.streakMultiplier || getStreakMultiplier(),
+      curlBonus: Boolean(meta.curlBonus),
+      isBonusTarget: Boolean(meta.isBonusTarget),
+      round: state.roundIndex + 1,
+      totalAfter: state.score,
+    });
+    if (state.scoreHistory.length > 50) {
+      state.scoreHistory.shift();
+    }
+
+    // Trigger tactile scoreboard bounce animation
+    hudScore.classList.remove("score-pop");
+    void hudScore.offsetWidth;
+    hudScore.classList.add("score-pop");
+  }
+
   function updateHUD() {
     hudRound.textContent = String(state.roundIndex + 1);
-    hudScore.textContent = String(state.score);
+    hudScore.textContent = String(Math.round(state.displayScore));
     hudBest.textContent = String(state.bestScore);
 
     const multiplier = getStreakMultiplier();
@@ -1153,14 +1202,16 @@
       state.streak += 1;
       if (hit.isBullseye) state.bullseyes += 1;
 
-      const multiplier = getStreakMultiplier();
-      const bonusBoost = hitTarget.isBonus ? 1.5 : 1;
-      const awarded = Math.round(hit.basePoints * hitTarget.bonus * bonusBoost * multiplier);
-      state.score += awarded;
-      if (state.score > state.bestScore) {
-        state.bestScore = state.score;
-        saveBestScore(state.bestScore);
-      }
+      const scoreInfo = calculateShotPoints(hit, b.curveOffset);
+      const awarded = scoreInfo.points;
+      const multiplier = scoreInfo.streakMultiplier;
+      addPoints(awarded, {
+        reason: "target",
+        zone: hit.zone,
+        streakMultiplier: multiplier,
+        curlBonus: scoreInfo.curlBoost > 1,
+        isBonusTarget: hitTarget.isBonus,
+      });
 
       state.lastCollision = {
         type: "target",
@@ -1199,8 +1250,11 @@
         hitTarget.isBonus ? "#ffcf4d" : hit.color,
         bigHit ? 1.25 : 1.05
       );
-      if (multiplier >= 2) {
-        spawnPopup(hitTarget.x, hitTarget.y - 60, `STREAK x${multiplier}`, "#ffcf4d", 0.9);
+      const bonusTags = [];
+      if (multiplier >= 2) bonusTags.push(`STREAK x${multiplier}`);
+      if (scoreInfo.curlBoost > 1) bonusTags.push("CURL +25%");
+      if (bonusTags.length > 0) {
+        spawnPopup(hitTarget.x, hitTarget.y - 60, bonusTags.join(" • "), "#ffcf4d", 0.88);
       }
       updateObjectiveText();
     } else {
@@ -1227,11 +1281,7 @@
       // Bonus points for unused balls!
       const bonus = state.shotsLeft * 75;
       if (bonus > 0) {
-        state.score += bonus;
-        if (state.score > state.bestScore) {
-          state.bestScore = state.score;
-          saveBestScore(state.bestScore);
-        }
+        addPoints(bonus, { reason: "clearBonus" });
         spawnPopup(GOAL.centerX, GOAL.top + 80, `CLEAR BONUS +${bonus}`, "#38e89e", 1.3);
       }
       state.phase = "roundTransition";
@@ -1263,6 +1313,14 @@
     }
 
     state.elapsed += dt;
+
+    // Smoothly roll displayed HUD score upward when points are awarded
+    if (state.displayScore !== state.score) {
+      const diff = state.score - state.displayScore;
+      const step = diff * Math.min(1, dt * 11);
+      state.displayScore = Math.abs(diff) < 1 ? state.score : state.displayScore + step;
+      hudScore.textContent = String(Math.round(state.displayScore));
+    }
 
     // Keyboard reticle aiming (hold Shift for fine precision)
     if (state.phase === "aim" || state.phase === "charge") {
@@ -2938,6 +2996,14 @@
         isBonus: t.isBonus,
         alive: t.alive,
       })),
+    getScoreState: () => ({
+      score: state.score,
+      displayScore: Math.round(state.displayScore),
+      bestScore: state.bestScore,
+      streak: state.streak,
+      multiplier: getStreakMultiplier(),
+      history: state.scoreHistory.slice(-10),
+    }),
     getLastCollision: () => (state.lastCollision ? { ...state.lastCollision } : null),
     checkCollisionAt: (x, y, radius = BALL.goalRadius) => {
       const hit = detectBallTargetCollisions(x, y, radius);
