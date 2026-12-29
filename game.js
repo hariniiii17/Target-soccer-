@@ -98,43 +98,43 @@
 
   const BEST_SCORE_KEY = "target_soccer_phase1_best";
 
-  // Round definitions (Phase 1 progression)
+  // Round definitions (progressive moving target patterns inside the goal arena)
   const ROUNDS = [
     {
-      label: "Round 1: Warm-Up Corners",
+      label: "Round 1: Gliding Center",
       shots: 5,
       targets: [
-        { rx: 0.16, ry: 0.30, radius: 44, speedX: 0, ampX: 0, bonus: 1 },
-        { rx: 0.84, ry: 0.30, radius: 44, speedX: 0, ampX: 0, bonus: 1 },
-        { rx: 0.50, ry: 0.62, radius: 46, speedX: 0, ampX: 0, bonus: 1 },
+        { rx: 0.16, ry: 0.30, radius: 42, pattern: "static", speedX: 0, ampX: 0, bonus: 1 },
+        { rx: 0.84, ry: 0.30, radius: 42, pattern: "static", speedX: 0, ampX: 0, bonus: 1 },
+        { rx: 0.50, ry: 0.58, radius: 42, pattern: "horizontal", speedX: 1.05, ampX: 145, phase: 0, bonus: 1.15 },
       ],
     },
     {
-      label: "Round 2: Top Bins",
+      label: "Round 2: Bobbing Corners",
       shots: 5,
       targets: [
-        { rx: 0.12, ry: 0.22, radius: 38, speedX: 0, ampX: 0, bonus: 1.2 },
-        { rx: 0.88, ry: 0.22, radius: 38, speedX: 0, ampX: 0, bonus: 1.2 },
-        { rx: 0.50, ry: 0.34, radius: 36, speedX: 1.15, ampX: 110, phase: 0, bonus: 1.2 },
+        { rx: 0.14, ry: 0.44, radius: 37, pattern: "vertical", speedY: 1.5, ampY: 46, phase: 0, bonus: 1.2 },
+        { rx: 0.86, ry: 0.44, radius: 37, pattern: "vertical", speedY: 1.5, ampY: 46, phase: Math.PI, bonus: 1.2 },
+        { rx: 0.50, ry: 0.34, radius: 35, pattern: "horizontal", speedX: 1.4, ampX: 150, phase: 0.5, bonus: 1.3 },
       ],
     },
     {
-      label: "Round 3: Moving Targets",
+      label: "Round 3: Crossfire",
       shots: 6,
       targets: [
-        { rx: 0.30, ry: 0.28, radius: 36, speedX: 1.35, ampX: 105, phase: 0.4, bonus: 1.4 },
-        { rx: 0.70, ry: 0.66, radius: 38, speedX: 1.55, ampX: 120, phase: 2.1, bonus: 1.4 },
-        { rx: 0.50, ry: 0.46, radius: 30, speedX: 2.0, ampX: 180, phase: 1.2, bonus: 1.6 },
+        { rx: 0.30, ry: 0.28, radius: 35, pattern: "horizontal", speedX: 1.5, ampX: 120, phase: 0.4, bonus: 1.4 },
+        { rx: 0.72, ry: 0.56, radius: 36, pattern: "ellipse", speedX: 1.35, ampX: 95, speedY: 1.35, ampY: 42, phase: 2.1, bonus: 1.5 },
+        { rx: 0.50, ry: 0.48, radius: 29, pattern: "horizontal", speedX: 2.15, ampX: 210, phase: 1.2, bonus: 1.8, isBonus: true },
       ],
     },
     {
-      label: "Round 4: Sniper Challenge",
+      label: "Round 4: Figure-8 Challenge",
       shots: 6,
       targets: [
-        { rx: 0.11, ry: 0.20, radius: 30, speedX: 0, ampX: 0, bonus: 1.8 },
-        { rx: 0.89, ry: 0.20, radius: 30, speedX: 0, ampX: 0, bonus: 1.8 },
-        { rx: 0.50, ry: 0.28, radius: 32, speedX: 1.9, ampX: 170, phase: 0, bonus: 1.8 },
-        { rx: 0.50, ry: 0.72, radius: 32, speedX: 2.2, ampX: 190, phase: Math.PI, bonus: 1.8 },
+        { rx: 0.15, ry: 0.46, radius: 30, pattern: "vertical", speedY: 2.0, ampY: 54, phase: 0, bonus: 1.7 },
+        { rx: 0.85, ry: 0.46, radius: 30, pattern: "vertical", speedY: 2.0, ampY: 54, phase: Math.PI, bonus: 1.7 },
+        { rx: 0.50, ry: 0.28, radius: 31, pattern: "horizontal", speedX: 2.1, ampX: 180, phase: 0, bonus: 1.8 },
+        { rx: 0.50, ry: 0.56, radius: 28, pattern: "figure8", speedX: 1.55, ampX: 165, speedY: 1.55, ampY: 44, phase: 0.4, bonus: 2.2, isBonus: true },
       ],
     },
   ];
@@ -502,24 +502,66 @@
         baseY,
         x: baseX,
         y: baseY,
+        prevX: baseX,
+        prevY: baseY,
         radius: t.radius * radiusScale,
-        speedX: t.speedX * speedBoost,
-        ampX: t.ampX,
+        pattern: t.pattern || (t.speedX ? "horizontal" : "static"),
+        speedX: (t.speedX || 0) * speedBoost,
+        ampX: t.ampX || 0,
+        speedY: (t.speedY || 0) * speedBoost,
+        ampY: t.ampY || 0,
         phase: t.phase || 0,
         bonus: t.bonus + loopCount * 0.3,
+        isBonus: Boolean(t.isBonus),
         alive: true,
         hitAnim: 0,
         shatterTimer: 0,
       };
     });
 
-    objectiveText.textContent =
-      loopCount > 0
-        ? `Overtime Round ${index + 1}: Faster targets!`
-        : def.label;
-
+    updateObjectiveText();
     resetBall();
     updateHUD();
+  }
+
+  function updateObjectiveText() {
+    const def = ROUNDS[state.roundIndex % ROUNDS.length];
+    const loopCount = Math.floor(state.roundIndex / ROUNDS.length);
+    const aliveCount = state.targets.filter((t) => t.alive).length;
+    const prefix = loopCount > 0 ? `Overtime Round ${state.roundIndex + 1}` : def.label;
+    objectiveText.textContent =
+      aliveCount > 0
+        ? `${prefix} — ${aliveCount} target${aliveCount === 1 ? "" : "s"} left`
+        : `${prefix} — Cleared!`;
+  }
+
+  function computeTargetPosition(target, time) {
+    const minX = GOAL.left + target.radius + 14;
+    const maxX = GOAL.right - target.radius - 14;
+    const minY = GOAL.top + target.radius + 12;
+    const maxY = GOAL.bottom - target.radius - 12;
+
+    let x = target.baseX;
+    let y = target.baseY;
+    const phase = target.phase;
+
+    if (target.pattern === "horizontal") {
+      x += Math.sin(time * target.speedX + phase) * target.ampX;
+    } else if (target.pattern === "vertical") {
+      y += Math.sin(time * target.speedY + phase) * target.ampY;
+    } else if (target.pattern === "ellipse") {
+      x += Math.sin(time * target.speedX + phase) * target.ampX;
+      y += Math.cos(time * target.speedY + phase) * target.ampY;
+    } else if (target.pattern === "figure8") {
+      const a = time * target.speedX + phase;
+      x += Math.sin(a) * target.ampX;
+      y += Math.sin(a * 2) * target.ampY;
+    }
+
+    return {
+      x: Math.max(minX, Math.min(maxX, x)),
+      y: Math.max(minY, Math.min(maxY, y)),
+    };
   }
 
   function resetBall() {
@@ -1010,26 +1052,37 @@
       }
 
       const multiplier = getStreakMultiplier();
-      const awarded = Math.round(basePoints * hitTarget.bonus * multiplier);
+      const bonusBoost = hitTarget.isBonus ? 1.5 : 1;
+      const awarded = Math.round(basePoints * hitTarget.bonus * bonusBoost * multiplier);
       state.score += awarded;
       if (state.score > state.bestScore) {
         state.bestScore = state.score;
         saveBestScore(state.bestScore);
       }
 
-      sfx.playTargetHit(isBullseye);
-      triggerShake(isBullseye ? 9 : 5, isBullseye ? 0.22 : 0.14);
+      sfx.playTargetHit(isBullseye || hitTarget.isBonus);
+      triggerShake(isBullseye || hitTarget.isBonus ? 9 : 5, isBullseye ? 0.22 : 0.14);
       spawnParticles(
         hitTarget.x,
         hitTarget.y,
-        isBullseye ? 36 : 22,
-        isBullseye ? ["#ffcf4d", "#fff1a8", "#ff5b6e", "#ffffff"] : ["#38e89e", "#ff5b6e", "#ffffff"],
+        isBullseye || hitTarget.isBonus ? 38 : 22,
+        isBullseye || hitTarget.isBonus
+          ? ["#ffcf4d", "#fff1a8", "#38e89e", "#ffffff"]
+          : ["#38e89e", "#ff5b6e", "#ffffff"],
         isBullseye ? 340 : 260
       );
-      spawnPopup(hitTarget.x, hitTarget.y - 26, `${callout} +${awarded}`, color, isBullseye ? 1.25 : 1.05);
+      const label = hitTarget.isBonus ? `BONUS ${callout}` : callout;
+      spawnPopup(
+        hitTarget.x,
+        hitTarget.y - 26,
+        `${label} +${awarded}`,
+        hitTarget.isBonus ? "#ffcf4d" : color,
+        isBullseye || hitTarget.isBonus ? 1.25 : 1.05
+      );
       if (multiplier >= 2) {
         spawnPopup(hitTarget.x, hitTarget.y - 60, `STREAK x${multiplier}`, "#ffcf4d", 0.9);
       }
+      updateObjectiveText();
     } else {
       // Ball hit the net without breaking a target
       state.streak = 0;
@@ -1111,11 +1164,14 @@
       }
     }
 
-    // Moving targets update
+    // Moving targets update (horizontal, vertical, ellipse, figure-8)
     for (const target of state.targets) {
-      if (target.speedX !== 0 && target.alive) {
-        const x = target.baseX + Math.sin(state.elapsed * target.speedX + target.phase) * target.ampX;
-        target.x = Math.max(GOAL.left + target.radius + 14, Math.min(GOAL.right - target.radius - 14, x));
+      if (target.alive && target.pattern !== "static") {
+        target.prevX = target.x;
+        target.prevY = target.y;
+        const pos = computeTargetPosition(target, state.elapsed);
+        target.x = pos.x;
+        target.y = pos.y;
       }
       if (!target.alive && target.shatterTimer > 0) {
         target.shatterTimer += dt;
@@ -1693,7 +1749,75 @@
     }
   }
 
+  function drawTargetTrack(target) {
+    if (target.pattern === "static") return;
+
+    const minX = GOAL.left + target.radius + 14;
+    const maxX = GOAL.right - target.radius - 14;
+    const minY = GOAL.top + target.radius + 12;
+    const maxY = GOAL.bottom - target.radius - 12;
+
+    ctx.save();
+    ctx.strokeStyle = target.isBonus
+      ? "rgba(255, 207, 77, 0.28)"
+      : "rgba(255, 255, 255, 0.18)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 7]);
+    ctx.beginPath();
+
+    if (target.pattern === "horizontal") {
+      const lx = Math.max(minX, target.baseX - target.ampX);
+      const rx = Math.min(maxX, target.baseX + target.ampX);
+      ctx.moveTo(lx, target.baseY);
+      ctx.lineTo(rx, target.baseY);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = target.isBonus ? "rgba(255, 207, 77, 0.55)" : "rgba(255, 255, 255, 0.35)";
+      ctx.beginPath();
+      ctx.arc(lx, target.baseY, 3, 0, Math.PI * 2);
+      ctx.arc(rx, target.baseY, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (target.pattern === "vertical") {
+      const ty = Math.max(minY, target.baseY - target.ampY);
+      const by = Math.min(maxY, target.baseY + target.ampY);
+      ctx.moveTo(target.baseX, ty);
+      ctx.lineTo(target.baseX, by);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = target.isBonus ? "rgba(255, 207, 77, 0.55)" : "rgba(255, 255, 255, 0.35)";
+      ctx.beginPath();
+      ctx.arc(target.baseX, ty, 3, 0, Math.PI * 2);
+      ctx.arc(target.baseX, by, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (target.pattern === "ellipse" || target.pattern === "figure8") {
+      const steps = 40;
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const px = Math.max(minX, Math.min(maxX, target.baseX + Math.sin(a) * target.ampX));
+        const py = Math.max(
+          minY,
+          Math.min(
+            maxY,
+            target.baseY + (target.pattern === "figure8" ? Math.sin(a * 2) : Math.cos(a)) * target.ampY
+          )
+        );
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   function drawTargets() {
+    // Draw subtle patrol rails behind active moving targets first
+    for (const target of state.targets) {
+      if (target.alive) drawTargetTrack(target);
+    }
+
     for (const target of state.targets) {
       if (!target.alive) {
         // Brief flash fade on shatter
@@ -1702,7 +1826,7 @@
           const expand = 1 + target.shatterTimer * 2.4;
           ctx.save();
           ctx.globalAlpha = alpha;
-          ctx.strokeStyle = "#ffcf4d";
+          ctx.strokeStyle = target.isBonus ? "#ffcf4d" : "#38e89e";
           ctx.lineWidth = 4;
           ctx.beginPath();
           ctx.arc(target.x, target.y, target.radius * expand, 0, Math.PI * 2);
@@ -1712,33 +1836,60 @@
         continue;
       }
 
-      const pulse = 1 + Math.sin(state.elapsed * 4 + target.id) * 0.03;
+      const pulse = 1 + Math.sin(state.elapsed * (target.isBonus ? 6.5 : 4) + target.id) * 0.035;
       const r = target.radius * pulse;
 
-      // Subtle hanging strap to crossbar
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(target.x, GOAL.top + 4);
-      ctx.lineTo(target.x, target.y - r);
-      ctx.stroke();
+      // Subtle motion echo ring for moving targets
+      if (target.pattern !== "static") {
+        const vx = target.x - target.prevX;
+        const vy = target.y - target.prevY;
+        ctx.save();
+        ctx.globalAlpha = 0.2;
+        ctx.fillStyle = target.isBonus ? "#ffcf4d" : "#ff5b6e";
+        ctx.beginPath();
+        ctx.arc(target.x - vx * 2.8, target.y - vy * 2.8, r * 0.86, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Subtle hanging strap to crossbar for static/horizontal targets
+      if (target.pattern === "static" || target.pattern === "horizontal") {
+        ctx.strokeStyle = target.isBonus ? "rgba(255, 207, 77, 0.32)" : "rgba(255, 255, 255, 0.24)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(target.x, GOAL.top + 4);
+        ctx.lineTo(target.x, target.y - r);
+        ctx.stroke();
+      }
 
       // Target glow
-      const glow = ctx.createRadialGradient(target.x, target.y, r * 0.2, target.x, target.y, r * 1.45);
-      glow.addColorStop(0, "rgba(255, 91, 110, 0.35)");
-      glow.addColorStop(1, "rgba(255, 91, 110, 0)");
+      const glow = ctx.createRadialGradient(target.x, target.y, r * 0.2, target.x, target.y, r * 1.55);
+      if (target.isBonus) {
+        glow.addColorStop(0, "rgba(255, 207, 77, 0.5)");
+        glow.addColorStop(1, "rgba(255, 207, 77, 0)");
+      } else {
+        glow.addColorStop(0, "rgba(255, 91, 110, 0.35)");
+        glow.addColorStop(1, "rgba(255, 91, 110, 0)");
+      }
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(target.x, target.y, r * 1.45, 0, Math.PI * 2);
+      ctx.arc(target.x, target.y, r * 1.55, 0, Math.PI * 2);
       ctx.fill();
 
-      // Concentric bullseye rings
-      const rings = [
-        { scale: 1.0, color: "#e6394d" },
-        { scale: 0.72, color: "#ffffff" },
-        { scale: 0.44, color: "#e6394d" },
-        { scale: 0.20, color: "#ffcf4d" },
-      ];
+      // Concentric bullseye rings (golden palette for bonus targets)
+      const rings = target.isBonus
+        ? [
+            { scale: 1.0, color: "#ffcf4d" },
+            { scale: 0.72, color: "#14222c" },
+            { scale: 0.46, color: "#ffcf4d" },
+            { scale: 0.22, color: "#ffffff" },
+          ]
+        : [
+            { scale: 1.0, color: "#e6394d" },
+            { scale: 0.72, color: "#ffffff" },
+            { scale: 0.44, color: "#e6394d" },
+            { scale: 0.20, color: "#ffcf4d" },
+          ];
       for (const ring of rings) {
         ctx.fillStyle = ring.color;
         ctx.beginPath();
@@ -1747,11 +1898,25 @@
       }
 
       // Crisp outer rim
-      ctx.strokeStyle = "rgba(10, 20, 28, 0.55)";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = target.isBonus ? "rgba(255, 241, 168, 0.85)" : "rgba(10, 20, 28, 0.55)";
+      ctx.lineWidth = target.isBonus ? 2.5 : 2;
       ctx.beginPath();
       ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Small "x1.5" bonus tag above golden targets
+      if (target.isBonus) {
+        ctx.save();
+        ctx.font = "900 10px 'Segoe UI', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillStyle = "#ffcf4d";
+        ctx.strokeStyle = "rgba(8, 16, 24, 0.85)";
+        ctx.lineWidth = 3;
+        ctx.strokeText("★ BONUS", target.x, target.y - r - 4);
+        ctx.fillText("★ BONUS", target.x, target.y - r - 4);
+        ctx.restore();
+      }
     }
   }
 
@@ -2539,6 +2704,16 @@
       aimY: Math.round(state.aimY),
       lastKick: state.lastKick ? { ...state.lastKick } : null,
     }),
+    getTargetsState: () =>
+      state.targets.map((t) => ({
+        id: t.id,
+        x: Math.round(t.x),
+        y: Math.round(t.y),
+        radius: Math.round(t.radius),
+        pattern: t.pattern,
+        isBonus: t.isBonus,
+        alive: t.alive,
+      })),
     setCurve,
     cancelCharge,
     resizeCanvas,
