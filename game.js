@@ -183,6 +183,10 @@
     canvasMetrics.scaleY = targetH / HEIGHT;
 
     ctx.setTransform(canvasMetrics.scaleX, 0, 0, canvasMetrics.scaleY, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    if ("imageSmoothingQuality" in ctx) {
+      ctx.imageSmoothingQuality = "high";
+    }
   }
 
   function initCanvas() {
@@ -532,6 +536,7 @@
   function startNewGame() {
     sfx.unlock();
     sfx.playWhistle();
+    loop.paused = false;
 
     state.score = 0;
     state.streak = 0;
@@ -665,7 +670,7 @@
   }
 
   function beginCharge() {
-    if (state.phase !== "aim") return;
+    if (state.phase !== "aim" || loop.paused) return;
     sfx.unlock();
     state.phase = "charge";
     state.power = 0.08;
@@ -674,7 +679,7 @@
   }
 
   function releaseShot() {
-    if (state.phase !== "charge") return;
+    if (state.phase !== "charge" || loop.paused) return;
     state.powerOscillating = false;
 
     const p = Math.max(0.18, Math.min(1.0, state.power));
@@ -758,7 +763,11 @@
       }
     }
     if (e.code === "KeyR" && !e.repeat && state.phase !== "menu") {
+      if (loop.paused) resumeLoop();
       startNewGame();
+    }
+    if (e.code === "KeyP" && !e.repeat && state.phase !== "menu" && state.phase !== "gameover") {
+      togglePause();
     }
   });
 
@@ -2132,16 +2141,47 @@
     ctx.restore();
   }
 
+  function drawPausedBadge() {
+    ctx.save();
+    ctx.fillStyle = "rgba(4, 12, 19, 0.45)";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    const bw = 240;
+    const bh = 74;
+    const bx = (WIDTH - bw) / 2;
+    const by = (HEIGHT - bh) / 2;
+    ctx.fillStyle = "rgba(8, 22, 32, 0.9)";
+    ctx.strokeStyle = "rgba(56, 240, 164, 0.65)";
+    ctx.lineWidth = 2.5;
+    roundRect(ctx, bx, by, bw, bh, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#38f0a4";
+    ctx.font = "900 28px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("PAUSED", WIDTH / 2, by + 30);
+
+    ctx.fillStyle = "rgba(226, 238, 246, 0.78)";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("Press P to resume", WIDTH / 2, by + 56);
+    ctx.restore();
+  }
+
   // ---------------------------------------------------------------------------
-  // Game Animation Loop (requestAnimationFrame + delta time + tab visibility)
+  // Game Animation Loop (requestAnimationFrame + delta time + pause/visibility)
   // ---------------------------------------------------------------------------
   const MAX_DT = 0.05;
   const loop = {
     rafId: null,
     running: false,
+    paused: false,
     pausedByVisibility: false,
     lastTime: 0,
+    lastDt: 0,
     fps: 0,
+    avgFrameMs: 0,
     frameCount: 0,
     _fpsSamples: 0,
     _fpsTimer: 0,
@@ -2153,18 +2193,26 @@
     const rawDt = (now - loop.lastTime) / 1000;
     loop.lastTime = now;
     const dt = Math.max(0, Math.min(MAX_DT, rawDt));
+    loop.lastDt = dt;
 
     loop.frameCount += 1;
     loop._fpsSamples += 1;
     loop._fpsTimer += rawDt;
     if (loop._fpsTimer >= 0.5) {
       loop.fps = Math.round(loop._fpsSamples / loop._fpsTimer);
+      loop.avgFrameMs = Number(((loop._fpsTimer / loop._fpsSamples) * 1000).toFixed(2));
       loop._fpsSamples = 0;
       loop._fpsTimer = 0;
     }
 
-    update(dt);
+    if (!loop.paused) {
+      update(dt);
+    }
     render();
+    if (loop.paused) {
+      drawPausedBadge();
+    }
+
     loop.rafId = requestAnimationFrame(tick);
   }
 
@@ -2183,7 +2231,23 @@
     }
   }
 
-  // Pause animation updates when browser tab is hidden to prevent delta spikes
+  function pauseLoop() {
+    loop.paused = true;
+    render();
+    drawPausedBadge();
+  }
+
+  function resumeLoop() {
+    loop.paused = false;
+    loop.lastTime = performance.now();
+  }
+
+  function togglePause() {
+    if (loop.paused) resumeLoop();
+    else pauseLoop();
+  }
+
+  // Pause animation loop when browser tab is hidden to prevent delta spikes
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       if (loop.running) {
@@ -2196,12 +2260,15 @@
     }
   });
 
-  // Optional debug / inspection handle for Phase 4 verification
+  // Inspection handle for canvas, animation loop, field, player & ball state
   window.TargetSoccerEngine = {
     getCanvasMetrics: () => ({ ...canvasMetrics }),
     getLoopStats: () => ({
       running: loop.running,
+      paused: loop.paused,
       fps: loop.fps,
+      avgFrameMs: loop.avgFrameMs,
+      lastDt: Number(loop.lastDt.toFixed(4)),
       frameCount: loop.frameCount,
       logicalSize: { width: WIDTH, height: HEIGHT },
     }),
@@ -2229,6 +2296,9 @@
     resizeCanvas,
     startLoop,
     stopLoop,
+    pauseLoop,
+    resumeLoop,
+    togglePause,
   };
 
   // Initialize canvas, load initial round, and launch animation loop
