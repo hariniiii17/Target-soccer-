@@ -3,17 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Target Soccer — Phase 1</title>
+  <meta name="description" content="Target Soccer — precision shooting soccer game built with HTML5 Canvas, CSS3, and JavaScript." />
+  <title>Target Soccer — Phase 2</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- 1. Main Game Container -->
   <div class="app-shell">
-    <main class="stage-wrapper" id="stageWrapper">
-      <canvas id="gameCanvas" width="1280" height="720" aria-label="Target Soccer Game Canvas"></canvas>
+    <main class="stage-wrapper" id="stageWrapper" aria-label="Target Soccer Game">
 
-      <!-- Top HUD -->
+      <!-- 2. Soccer Field Canvas -->
+      <canvas id="gameCanvas" width="1280" height="720" role="img" aria-label="Interactive soccer pitch, goal net, targets, and soccer ball"></canvas>
+
+      <!-- 3. Top HUD / Scoreboard -->
       <header class="hud" id="hud" aria-live="polite">
-        <div class="hud-group">
+        <div class="hud-group" aria-label="Match statistics">
           <div class="hud-card">
             <span class="hud-label">ROUND</span>
             <span class="hud-value" id="hudRound">1</span>
@@ -37,54 +41,53 @@
             <span class="hud-label">SHOTS</span>
             <div class="balls-row" id="hudBalls"></div>
           </div>
-          <div class="hud-actions">
+          <nav class="hud-actions" aria-label="Game controls">
             <button class="icon-btn" id="btnMute" type="button" title="Toggle Sound" aria-label="Toggle Sound">
-              <span id="muteIcon">🔊</span>
+              <span id="muteIcon" aria-hidden="true">🔊</span>
             </button>
             <button class="icon-btn" id="btnRestart" type="button" title="Restart Game (R)" aria-label="Restart Game">
-              <span>↻</span>
+              <span aria-hidden="true">↻</span>
             </button>
-          </div>
+          </nav>
         </div>
       </header>
 
-      <!-- Round Progress Pill -->
-      <div class="round-objective" id="roundObjective">
+      <!-- 4. Round Objective & Controls Hint -->
+      <div class="round-objective" id="roundObjective" role="status" aria-live="polite">
         <span id="objectiveText">Round 1: Hit the targets!</span>
       </div>
 
-      <!-- Bottom Control Hint -->
-      <div class="controls-hint" id="controlsHint">
+      <footer class="controls-hint" id="controlsHint">
         <span><strong>Move</strong> to aim</span>
-        <span class="dot">•</span>
+        <span class="dot" aria-hidden="true">•</span>
         <span><strong>Hold Click / Space</strong> for power</span>
-        <span class="dot">•</span>
+        <span class="dot" aria-hidden="true">•</span>
         <span><strong>Release</strong> to shoot</span>
-      </div>
+      </footer>
 
-      <!-- Round Banner -->
-      <div class="round-banner" id="roundBanner" hidden>
+      <!-- 5. Round Transition Banner -->
+      <div class="round-banner" id="roundBanner" role="status" aria-live="assertive" hidden>
         <div class="round-banner-sub" id="bannerSub">ROUND CLEAR</div>
         <div class="round-banner-title" id="bannerTitle">Round 2</div>
       </div>
 
-      <!-- Start Overlay -->
-      <section class="overlay" id="startOverlay">
+      <!-- 6. Start Screen Overlay -->
+      <section class="overlay" id="startOverlay" role="dialog" aria-modal="true" aria-labelledby="startTitle">
         <div class="overlay-card">
-          <div class="badge">PHASE 1</div>
-          <h1 class="game-title">TARGET<br /><span>SOCCER</span></h1>
+          <div class="badge">PHASE 2</div>
+          <h1 class="game-title" id="startTitle">TARGET<br /><span>SOCCER</span></h1>
           <p class="game-subtitle">Line up the reticle, charge your shot in the sweet spot, and smash every target.</p>
           <div class="tips-grid">
             <div class="tip-item">
-              <span class="tip-icon">🎯</span>
+              <span class="tip-icon" aria-hidden="true">🎯</span>
               <span>Aim with mouse, touch, or arrow keys</span>
             </div>
             <div class="tip-item">
-              <span class="tip-icon">⚡</span>
+              <span class="tip-icon" aria-hidden="true">⚡</span>
               <span>Hold click or Space to charge power</span>
             </div>
             <div class="tip-item">
-              <span class="tip-icon">🔥</span>
+              <span class="tip-icon" aria-hidden="true">🔥</span>
               <span>Build streaks for bonus multipliers</span>
             </div>
           </div>
@@ -92,8 +95,8 @@
         </div>
       </section>
 
-      <!-- Game Over Overlay -->
-      <section class="overlay" id="gameOverOverlay" hidden>
+      <!-- 7. Game Over / Full Time Overlay -->
+      <section class="overlay" id="gameOverOverlay" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
         <div class="overlay-card">
           <div class="badge" id="endBadge">FULL TIME</div>
           <h2 class="end-title" id="endTitle">Final Whistle!</h2>
@@ -118,9 +121,16 @@
           <button class="primary-btn" id="btnPlayAgain" type="button">PLAY AGAIN</button>
         </div>
       </section>
+
     </main>
   </div>
 
+  <!-- Fallback if JavaScript is disabled -->
+  <noscript>
+    <p>Please enable JavaScript in your browser to play Target Soccer.</p>
+  </noscript>
+
+  <!-- 8. JavaScript Entry -->
   <script src="game.js"></script>
 </body>
 </html>
