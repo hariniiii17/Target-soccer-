@@ -123,19 +123,27 @@
       ],
     },
     {
-      label: "Round 2: Pendulum & Bob",
-      shots: 5,
-      timeLimit: 35,
+      label: "Round 2: Obstacles & Hazards",
+      shots: 6,
+      timeLimit: 38,
+      obstacles: [
+        { type: "wall", rx: 0.31, ry: 0.68, width: 44, height: 108 },
+        { type: "wall", rx: 0.69, ry: 0.68, width: 44, height: 108 },
+        { type: "hazard", pattern: "horizontal", rx: 0.50, ry: 0.42, radius: 23, speedX: 1.45, ampX: 145, phase: 0, penalty: 50 },
+      ],
       targets: [
-        { rx: 0.14, ry: 0.48, radius: 36, pattern: "vertical", speedY: 1.5, ampY: 48, phase: 0, bonus: 1.2 },
-        { rx: 0.86, ry: 0.48, radius: 36, pattern: "vertical", speedY: 1.5, ampY: 48, phase: Math.PI, bonus: 1.2 },
-        { rx: 0.50, ry: 0.62, radius: 35, pattern: "pendulum", speedX: 1.35, maxAngle: 0.92, phase: 0.3, bonus: 1.35 },
+        { rx: 0.14, ry: 0.46, radius: 36, pattern: "vertical", speedY: 1.45, ampY: 46, phase: 0, bonus: 1.25 },
+        { rx: 0.86, ry: 0.46, radius: 36, pattern: "vertical", speedY: 1.45, ampY: 46, phase: Math.PI, bonus: 1.25 },
+        { rx: 0.50, ry: 0.64, radius: 35, pattern: "pendulum", speedX: 1.35, maxAngle: 0.88, phase: 0.3, bonus: 1.4 },
       ],
     },
     {
       label: "Round 3: Diagonal & Orbit",
       shots: 6,
       timeLimit: 40,
+      obstacles: [
+        { type: "hazard", pattern: "vertical", rx: 0.50, ry: 0.50, radius: 22, speedY: 1.75, ampY: 56, phase: 0, penalty: 50 },
+      ],
       targets: [
         { rx: 0.24, ry: 0.46, radius: 34, pattern: "diagonal", speedX: 1.45, ampX: 88, ampY: 54, phase: 0, bonus: 1.4 },
         { rx: 0.76, ry: 0.46, radius: 34, pattern: "ellipse", speedX: 1.4, ampX: 86, speedY: 1.4, ampY: 44, phase: 1.8, bonus: 1.5 },
@@ -146,6 +154,9 @@
       label: "Round 4: Zigzag & Patrol",
       shots: 6,
       timeLimit: 40,
+      obstacles: [
+        { type: "hazard", pattern: "diagonal", rx: 0.50, ry: 0.48, radius: 22, speedX: 1.6, ampX: 120, ampY: 52, phase: 0.4, penalty: 60 },
+      ],
       targets: [
         { rx: 0.27, ry: 0.48, radius: 31, pattern: "patrol", speedX: 1.0, ampX: 90, ampY: 50, phase: 0, bonus: 1.6 },
         { rx: 0.72, ry: 0.48, radius: 31, pattern: "zigzag", speedX: 0.85, ampX: 100, ampY: 46, phase: 0.7, bonus: 1.65 },
@@ -156,6 +167,10 @@
       label: "Round 5: Master Mix",
       shots: 7,
       timeLimit: 45,
+      obstacles: [
+        { type: "hazard", pattern: "ellipse", rx: 0.33, ry: 0.48, radius: 21, speedX: 1.55, ampX: 64, speedY: 1.55, ampY: 44, phase: 0, penalty: 60 },
+        { type: "hazard", pattern: "ellipse", rx: 0.67, ry: 0.48, radius: 21, speedX: 1.55, ampX: 64, speedY: 1.55, ampY: 44, phase: Math.PI, penalty: 60 },
+      ],
       targets: [
         { rx: 0.19, ry: 0.50, radius: 29, pattern: "patrol", speedX: 1.25, ampX: 62, ampY: 52, phase: 0.3, bonus: 1.8 },
         { rx: 0.81, ry: 0.50, radius: 29, pattern: "diagonal", speedX: 1.8, ampX: 62, ampY: -54, phase: 1.2, bonus: 1.8 },
@@ -168,6 +183,9 @@
       shots: 7,
       timeLimit: 36,
       blocker: true,
+      obstacles: [
+        { type: "hazard", pattern: "figure8", rx: 0.50, ry: 0.48, radius: 22, speedX: 1.65, ampX: 165, speedY: 1.65, ampY: 48, phase: 0, penalty: 75 },
+      ],
       targets: [
         { rx: 0.18, ry: 0.44, radius: 27, pattern: "vertical", speedY: 2.55, ampY: 58, phase: 0, bonus: 2.0 },
         { rx: 0.82, ry: 0.44, radius: 27, pattern: "vertical", speedY: 2.55, ampY: 58, phase: Math.PI, bonus: 2.0 },
@@ -491,6 +509,7 @@
 
     // Active entities
     targets: [],
+    obstacles: [],
     particles: [],
     shockwaves: [],
     popups: [],
@@ -593,6 +612,7 @@
     state.tutorialMode = true;
     state.challengeMode = false;
     state.blocker.active = false;
+    state.obstacles = [];
     state.roundIndex = 0;
     state.roundScore = 0;
     state.shotsLeft = TUTORIAL_LEVEL.shots;
@@ -654,6 +674,31 @@
     state.blocker.speed = state.challengeMode ? 2.15 + loopCount * 0.25 : 1.7 + loopCount * 0.2;
     state.blocker.width = state.challengeMode ? 72 : 62;
     state.blocker.hitFlash = 0;
+
+    // Load arena obstacles & hazards (walls & multi-pattern moving penalty bumpers)
+    state.obstacles = (def.obstacles || []).map((o, i) => {
+      const baseX = GOAL.left + GOAL.width * o.rx;
+      const baseY = GOAL.top + GOAL.height * o.ry;
+      return {
+        id: i,
+        type: o.type, // "wall" | "hazard"
+        pattern: o.pattern || (o.type === "hazard" ? "horizontal" : "static"),
+        baseX,
+        baseY,
+        x: baseX,
+        y: baseY,
+        width: o.width || 44,
+        height: o.height || 96,
+        radius: o.radius || 22,
+        speedX: (o.speedX || 0) * speedBoost,
+        ampX: o.ampX || 0,
+        speedY: (o.speedY || o.speedX || 0) * speedBoost,
+        ampY: o.ampY || 0,
+        phase: o.phase || 0,
+        penalty: o.penalty || 50,
+        hitFlash: 0,
+      };
+    });
     state.targets = def.targets.map((t, i) => {
       const baseX = GOAL.left + GOAL.width * t.rx;
       const baseY = GOAL.top + GOAL.height * t.ry;
@@ -1529,6 +1574,68 @@
       }
     }
 
+    // 2.6 Check arena obstacles & hazards (Level 2 walls & moving bumpers)
+    for (const obs of state.obstacles) {
+      if (obs.type === "wall") {
+        const hw = obs.width / 2;
+        const hh = obs.height / 2;
+        if (
+          bx >= obs.x - hw - r * 0.4 &&
+          bx <= obs.x + hw + r * 0.4 &&
+          by >= obs.y - hh - r * 0.3 &&
+          by <= obs.y + hh + r * 0.3
+        ) {
+          b.outcome = "post";
+          b.postVx = (bx >= obs.x ? 1 : -1) * (170 + Math.random() * 80);
+          b.postVy = -130;
+          obs.hitFlash = 0.3;
+          state.streak = 0;
+          state.lastCollision = {
+            type: "obstacle",
+            obstacleType: "wall",
+            contactX: Math.round(bx),
+            contactY: Math.round(by),
+            points: 0,
+            timestamp: Date.now(),
+          };
+          sfx.playPost();
+          triggerShake(7, 0.18);
+          spawnShockwave(bx, by, 48, "#ffcf4d");
+          spawnParticles(bx, by, 16, ["#ffcf4d", "#ffffff", "#d8e6ef"], 250);
+          spawnPopup(bx, by - 24, "WALL BLOCK!", "#ffcf4d", 1.1);
+          updateHUD();
+          return;
+        }
+      } else if (obs.type === "hazard") {
+        const dist = Math.hypot(bx - obs.x, by - obs.y);
+        if (dist <= obs.radius + r * 0.55) {
+          b.outcome = "post";
+          b.postVx = (bx >= obs.x ? 1 : -1) * (200 + Math.random() * 90);
+          b.postVy = -150;
+          obs.hitFlash = 0.38;
+          state.streak = 0;
+          const deduction = Math.min(state.score, obs.penalty);
+          state.score = Math.max(0, state.score - obs.penalty);
+          state.roundScore = Math.max(0, state.roundScore - obs.penalty);
+          state.lastCollision = {
+            type: "hazard",
+            obstacleType: "hazard",
+            contactX: Math.round(bx),
+            contactY: Math.round(by),
+            points: -deduction,
+            timestamp: Date.now(),
+          };
+          sfx.playPost();
+          triggerShake(10, 0.24);
+          spawnShockwave(bx, by, 60, "#ff5b6e");
+          spawnParticles(bx, by, 22, ["#ff5b6e", "#ffcf4d", "#ff8c42"], 300);
+          spawnPopup(bx, by - 26, `HAZARD -${obs.penalty}!`, "#ff5b6e", 1.2);
+          updateHUD();
+          return;
+        }
+      }
+    }
+
     // 3. Ball crossed inside the goal mouth — ripple the net
     b.outcome = "goal";
     sfx.playNet();
@@ -1782,6 +1889,41 @@
       state.blocker.x = GOAL.centerX + Math.sin(state.elapsed * state.blocker.speed) * state.blocker.ampX;
       if (state.blocker.hitFlash > 0) {
         state.blocker.hitFlash = Math.max(0, state.blocker.hitFlash - dt);
+      }
+    }
+
+    // Update arena obstacles & multi-pattern moving hazards
+    for (const obs of state.obstacles) {
+      if (obs.type === "hazard" && obs.pattern !== "static") {
+        const minX = GOAL.left + obs.radius + 20;
+        const maxX = GOAL.right - obs.radius - 20;
+        const minY = GOAL.top + obs.radius + 16;
+        const maxY = GOAL.bottom - obs.radius - 16;
+        let x = obs.baseX;
+        let y = obs.baseY;
+
+        if (obs.pattern === "horizontal") {
+          x += Math.sin(state.elapsed * obs.speedX + obs.phase) * obs.ampX;
+        } else if (obs.pattern === "vertical") {
+          y += Math.sin(state.elapsed * obs.speedY + obs.phase) * obs.ampY;
+        } else if (obs.pattern === "diagonal") {
+          const a = state.elapsed * obs.speedX + obs.phase;
+          x += Math.sin(a) * obs.ampX;
+          y += Math.sin(a) * obs.ampY;
+        } else if (obs.pattern === "ellipse") {
+          x += Math.sin(state.elapsed * obs.speedX + obs.phase) * obs.ampX;
+          y += Math.cos(state.elapsed * obs.speedY + obs.phase) * obs.ampY;
+        } else if (obs.pattern === "figure8") {
+          const a = state.elapsed * obs.speedX + obs.phase;
+          x += Math.sin(a) * obs.ampX;
+          y += Math.sin(a * 2) * obs.ampY;
+        }
+
+        obs.x = Math.max(minX, Math.min(maxX, x));
+        obs.y = Math.max(minY, Math.min(maxY, y));
+      }
+      if (obs.hitFlash > 0) {
+        obs.hitFlash = Math.max(0, obs.hitFlash - dt);
       }
     }
 
@@ -2638,6 +2780,130 @@
     }
   }
 
+  function drawObstaclesAndHazards() {
+    if (!state.obstacles.length) return;
+
+    for (const obs of state.obstacles) {
+      const flash = obs.hitFlash > 0;
+      ctx.save();
+
+      if (obs.type === "wall") {
+        const hw = obs.width / 2;
+        const topY = obs.y - obs.height / 2;
+
+        // Ground shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
+        ctx.beginPath();
+        ctx.ellipse(obs.x, GOAL.bottom + 2, hw + 5, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Striped training dummy wall barrier
+        const wGrad = ctx.createLinearGradient(obs.x - hw, topY, obs.x + hw, topY + obs.height);
+        if (flash) {
+          wGrad.addColorStop(0, "#ffffff");
+          wGrad.addColorStop(1, "#ffcf4d");
+        } else {
+          wGrad.addColorStop(0, "#2c3e50");
+          wGrad.addColorStop(0.5, "#1b2836");
+          wGrad.addColorStop(1, "#101a24");
+        }
+        ctx.fillStyle = wGrad;
+        ctx.strokeStyle = flash ? "#fff6c2" : "rgba(255, 207, 77, 0.72)";
+        ctx.lineWidth = 2.5;
+        roundRect(ctx, obs.x - hw, topY, obs.width, obs.height, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Hazard diagonal yellow warning bands
+        ctx.save();
+        roundRect(ctx, obs.x - hw + 3, topY + 3, obs.width - 6, obs.height - 6, 8);
+        ctx.clip();
+        ctx.fillStyle = flash ? "rgba(255, 91, 110, 0.65)" : "rgba(255, 207, 77, 0.78)";
+        for (let sy = topY - 20; sy < topY + obs.height + 20; sy += 24) {
+          ctx.beginPath();
+          ctx.moveTo(obs.x - hw, sy);
+          ctx.lineTo(obs.x + hw, sy - 14);
+          ctx.lineTo(obs.x + hw, sy - 5);
+          ctx.lineTo(obs.x - hw, sy + 9);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (obs.type === "hazard") {
+        // Dashed patrol track guide matching the hazard's movement pattern
+        ctx.strokeStyle = "rgba(255, 91, 110, 0.30)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        if (obs.pattern === "horizontal") {
+          ctx.moveTo(obs.baseX - obs.ampX, obs.baseY);
+          ctx.lineTo(obs.baseX + obs.ampX, obs.baseY);
+        } else if (obs.pattern === "vertical") {
+          ctx.moveTo(obs.baseX, obs.baseY - obs.ampY);
+          ctx.lineTo(obs.baseX, obs.baseY + obs.ampY);
+        } else if (obs.pattern === "diagonal") {
+          ctx.moveTo(obs.baseX - obs.ampX, obs.baseY - obs.ampY);
+          ctx.lineTo(obs.baseX + obs.ampX, obs.baseY + obs.ampY);
+        } else if (obs.pattern === "ellipse" || obs.pattern === "figure8") {
+          const steps = 40;
+          for (let i = 0; i <= steps; i++) {
+            const a = (i / steps) * Math.PI * 2;
+            const px = obs.baseX + Math.sin(a) * obs.ampX;
+            const py = obs.baseY + (obs.pattern === "figure8" ? Math.sin(a * 2) : Math.cos(a)) * obs.ampY;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Warning glow
+        const r = obs.radius;
+        const glow = ctx.createRadialGradient(obs.x, obs.y, r * 0.2, obs.x, obs.y, r * 1.6);
+        glow.addColorStop(0, "rgba(255, 91, 110, 0.45)");
+        glow.addColorStop(1, "rgba(255, 91, 110, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(obs.x, obs.y, r * 1.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Rotating spiked bumper core
+        ctx.translate(obs.x, obs.y);
+        ctx.rotate(state.elapsed * 2.8);
+        ctx.fillStyle = flash ? "#ffffff" : "#ff5b6e";
+        ctx.strokeStyle = flash ? "#ffcf4d" : "#220a10";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        const spikes = 8;
+        for (let i = 0; i < spikes * 2; i++) {
+          const ang = (i * Math.PI) / spikes;
+          const rad = i % 2 === 0 ? r : r * 0.72;
+          const px = Math.cos(ang) * rad;
+          const py = Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Center badge
+        ctx.rotate(-state.elapsed * 2.8);
+        ctx.fillStyle = "#180a10";
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffcf4d";
+        ctx.font = "900 11px 'Segoe UI', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("!", 0, 1);
+      }
+
+      ctx.restore();
+    }
+  }
+
   function drawBlocker() {
     if (!state.blocker.active) return;
     const bl = state.blocker;
@@ -3315,6 +3581,7 @@
     drawPitch();
     drawGoalBackAndNet();
     drawTargets();
+    drawObstaclesAndHazards();
     drawBlocker();
     drawGoalFrame();
     drawAimPreviewAndReticle();
@@ -3528,6 +3795,16 @@
       formatted: formatTimer(state.timeLeft),
     }),
     getLastCollision: () => (state.lastCollision ? { ...state.lastCollision } : null),
+    getObstaclesState: () =>
+      state.obstacles.map((o) => ({
+        id: o.id,
+        type: o.type,
+        x: Math.round(o.x),
+        y: Math.round(o.y),
+        width: o.width,
+        height: o.height,
+        radius: o.radius,
+      })),
     checkCollisionAt: (x, y, radius = BALL.goalRadius) => {
       const hit = detectBallTargetCollisions(x, y, radius);
       if (!hit) return null;
