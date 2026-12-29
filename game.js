@@ -278,6 +278,8 @@
   const btnChallenge = document.getElementById("btnChallenge");
   const btnNextLevel = document.getElementById("btnNextLevel");
   const btnPlayAgain = document.getElementById("btnPlayAgain");
+  const btnRetryLevel = document.getElementById("btnRetryLevel");
+  const btnRestartAll = document.getElementById("btnRestartAll");
 
   const lvlCompleteBadge = document.getElementById("lvlCompleteBadge");
   const lvlCompleteTitle = document.getElementById("lvlCompleteTitle");
@@ -298,6 +300,7 @@
   const statBullseyes = document.getElementById("statBullseyes");
   const endBadge = document.getElementById("endBadge");
   const endTitle = document.getElementById("endTitle");
+  const endSubtitle = document.getElementById("endSubtitle");
 
   // ---------------------------------------------------------------------------
   // Web Audio Synthesizer (zero external assets)
@@ -915,6 +918,49 @@
     }, 1150);
   }
 
+  function restartAllGames() {
+    sfx.unlock();
+    sfx.playWhistle();
+    loop.paused = false;
+    clearAllKeys();
+
+    state.tutorialMode = false;
+    state.challengeMode = false;
+    state.roundIndex = 0;
+    state.score = 0;
+    state.roundScore = 0;
+    state.displayScore = 0;
+    state.scoreHistory = [];
+    state.bestScore = 0;
+    saveBestScore(0);
+    state.streak = 0;
+    state.totalShots = 0;
+    state.hits = 0;
+    state.bullseyes = 0;
+    state.particles.length = 0;
+    state.shockwaves.length = 0;
+    state.popups.length = 0;
+    state.trail.length = 0;
+    state.hitstopTimer = 0;
+    state.lastCollision = null;
+    state.lastLevelSummary = null;
+    state.lastKick = null;
+    state.curve = 0;
+    state.aimX = GOAL.centerX;
+    state.aimY = GOAL.top + GOAL.height * 0.44;
+    state.blocker.active = false;
+    state.obstacles = [];
+
+    hideRoundBanner();
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
+    gameOverOverlay.hidden = true;
+    startOverlay.hidden = false;
+
+    loadRound(0);
+    state.phase = "menu";
+    updateHUD();
+  }
+
   function startNewGame() {
     sfx.unlock();
     sfx.playWhistle();
@@ -1004,22 +1050,61 @@
     }
   }
 
+  function retryCurrentLevel() {
+    sfx.unlock();
+    sfx.playWhistle();
+    loop.paused = false;
+
+    state.particles.length = 0;
+    state.shockwaves.length = 0;
+    state.popups.length = 0;
+    state.hitstopTimer = 0;
+    state.lastCollision = null;
+    state.curve = 0;
+
+    startOverlay.hidden = true;
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
+    gameOverOverlay.hidden = true;
+    roundBanner.hidden = true;
+
+    if (state.tutorialMode) {
+      loadTutorialLevel();
+    } else {
+      loadRound(state.roundIndex);
+    }
+    state.phase = "aim";
+    updateHUD();
+  }
+
   function endGame(reason = "shots") {
     state.phase = "gameover";
     if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
     sfx.playWhistle();
 
-    if (state.score > state.bestScore) {
+    const lvlName = state.tutorialMode ? "Tutorial" : `Level ${state.roundIndex + 1}`;
+    const remaining = state.targets.filter((t) => t.alive).length;
+    const isRecord = state.score > state.bestScore;
+    if (isRecord) {
       state.bestScore = state.score;
       saveBestScore(state.bestScore);
-      endBadge.textContent = "NEW RECORD";
+    }
+
+    if (reason === "victory") {
+      endBadge.textContent = isRecord ? "NEW RECORD • WIN" : "VICTORY";
       endTitle.textContent = "Champion Finish!";
+      if (endSubtitle) endSubtitle.textContent = `You cleared all targets across ${lvlName}!`;
     } else if (reason === "timeout") {
-      endBadge.textContent = "TIME UP";
-      endTitle.textContent = "Clock Expired!";
+      endBadge.textContent = `TIME UP • ${lvlName.toUpperCase()}`;
+      endTitle.textContent = `${lvlName} Failed`;
+      if (endSubtitle) {
+        endSubtitle.textContent = `Clock expired with ${remaining} target${remaining === 1 ? "" : "s"} left.`;
+      }
     } else {
-      endBadge.textContent = "FULL TIME";
-      endTitle.textContent = "Final Whistle!";
+      endBadge.textContent = `OUT OF SHOTS • ${lvlName.toUpperCase()}`;
+      endTitle.textContent = `${lvlName} Failed`;
+      if (endSubtitle) {
+        endSubtitle.textContent = `Out of shots with ${remaining} target${remaining === 1 ? "" : "s"} left.`;
+      }
     }
 
     const accuracy = state.totalShots > 0 ? Math.round((state.hits / state.totalShots) * 100) : 0;
@@ -1416,6 +1501,8 @@
   if (btnTutorial) btnTutorial.addEventListener("click", startTutorial);
   if (btnChallenge) btnChallenge.addEventListener("click", startChallengeArena);
   if (btnNextLevel) btnNextLevel.addEventListener("click", advanceToNextLevel);
+  if (btnRetryLevel) btnRetryLevel.addEventListener("click", retryCurrentLevel);
+  if (btnRestartAll) btnRestartAll.addEventListener("click", restartAllGames);
   btnPlayAgain.addEventListener("click", startNewGame);
   btnRestart.addEventListener("click", startNewGame);
   btnMute.addEventListener("click", handleMuteToggle);
@@ -3812,6 +3899,10 @@
     startTutorial,
     startChallengeArena,
     advanceToNextLevel,
+    retryCurrentLevel,
+    restartAllGames,
+    triggerWin: () => endGame("victory"),
+    triggerLose: (reason = "shots") => endGame(reason),
     getLastLevelSummary: () => (state.lastLevelSummary ? { ...state.lastLevelSummary } : null),
     getPlayerState: () => ({ ...state.player }),
     getBallState: () => ({ ...state.ball }),

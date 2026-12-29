@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="description" content="Target Soccer — precision shooting soccer game built with HTML5 Canvas, CSS3, and JavaScript." />
-  <title>Target Soccer — Phase 19</title>
+  <title>Target Soccer — Phase 21</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -90,7 +90,7 @@
       <!-- 6. Start Screen Overlay -->
       <section class="overlay" id="startOverlay" role="dialog" aria-modal="true" aria-labelledby="startTitle">
         <div class="overlay-card">
-          <div class="badge">PHASE 19</div>
+          <div class="badge">PHASE 21</div>
           <h1 class="game-title" id="startTitle">TARGET<br /><span>SOCCER</span></h1>
           <p class="game-subtitle">Line up the reticle, charge your shot in the sweet spot, and smash every target.</p>
           <div class="tips-grid">
@@ -152,6 +152,7 @@
         <div class="overlay-card">
           <div class="badge" id="endBadge">FULL TIME</div>
           <h2 class="end-title" id="endTitle">Final Whistle!</h2>
+          <p class="game-subtitle next-preview" id="endSubtitle">Better luck next match — try again!</p>
           <div class="stats-grid">
             <div class="stat-box">
               <span class="stat-label">SCORE</span>
@@ -170,7 +171,11 @@
               <span class="stat-value" id="statBullseyes">0</span>
             </div>
           </div>
-          <button class="primary-btn" id="btnPlayAgain" type="button">PLAY AGAIN</button>
+          <div class="cta-row">
+            <button class="primary-btn" id="btnRetryLevel" type="button">RETRY LEVEL</button>
+            <button class="secondary-btn" id="btnPlayAgain" type="button">NEW GAME</button>
+          </div>
+          <button class="challenge-btn" id="btnRestartAll" type="button">↻ RESTART ALL &amp; RESET BEST</button>
         </div>
       </section>
 
