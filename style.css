@@ -205,6 +205,44 @@ body::before {
   text-shadow: 0 0 16px var(--gold-glow);
 }
 
+.hud-value.sky {
+  color: #69dcff;
+  text-shadow: 0 0 14px rgba(105, 220, 255, 0.35);
+}
+
+.timer-card {
+  min-width: 78px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.timer-card.warn {
+  border-color: rgba(255, 209, 84, 0.78);
+  box-shadow: var(--shadow-card), 0 0 18px var(--gold-glow);
+}
+
+.timer-card.warn .hud-value {
+  color: var(--gold);
+}
+
+.timer-card.danger {
+  border-color: rgba(255, 91, 110, 0.88);
+  box-shadow: var(--shadow-card), 0 0 22px rgba(255, 91, 110, 0.45);
+  animation: timerPulse 0.75s ease-in-out infinite;
+}
+
+.timer-card.danger .hud-value {
+  color: var(--danger);
+}
+
+@keyframes timerPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
 .streak-card {
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
 }
@@ -745,6 +783,14 @@ noscript p {
   .balls-card {
     min-width: 76px;
     padding: 4px 8px 5px;
+  }
+
+  .timer-card {
+    min-width: 54px;
+  }
+
+  .current-card {
+    display: none;
   }
 
   .ball-pip {

@@ -103,6 +103,7 @@
     {
       label: "Round 1: Glide & Corners",
       shots: 5,
+      timeLimit: 35,
       targets: [
         { rx: 0.16, ry: 0.30, radius: 42, pattern: "static", bonus: 1 },
         { rx: 0.84, ry: 0.30, radius: 42, pattern: "static", bonus: 1 },
@@ -112,6 +113,7 @@
     {
       label: "Round 2: Pendulum & Bob",
       shots: 5,
+      timeLimit: 35,
       targets: [
         { rx: 0.14, ry: 0.48, radius: 36, pattern: "vertical", speedY: 1.5, ampY: 48, phase: 0, bonus: 1.2 },
         { rx: 0.86, ry: 0.48, radius: 36, pattern: "vertical", speedY: 1.5, ampY: 48, phase: Math.PI, bonus: 1.2 },
@@ -121,6 +123,7 @@
     {
       label: "Round 3: Diagonal & Orbit",
       shots: 6,
+      timeLimit: 40,
       targets: [
         { rx: 0.24, ry: 0.46, radius: 34, pattern: "diagonal", speedX: 1.45, ampX: 88, ampY: 54, phase: 0, bonus: 1.4 },
         { rx: 0.76, ry: 0.46, radius: 34, pattern: "ellipse", speedX: 1.4, ampX: 86, speedY: 1.4, ampY: 44, phase: 1.8, bonus: 1.5 },
@@ -130,6 +133,7 @@
     {
       label: "Round 4: Zigzag & Patrol",
       shots: 6,
+      timeLimit: 40,
       targets: [
         { rx: 0.27, ry: 0.48, radius: 31, pattern: "patrol", speedX: 1.0, ampX: 90, ampY: 50, phase: 0, bonus: 1.6 },
         { rx: 0.72, ry: 0.48, radius: 31, pattern: "zigzag", speedX: 0.85, ampX: 100, ampY: 46, phase: 0.7, bonus: 1.65 },
@@ -139,6 +143,7 @@
     {
       label: "Round 5: Master Mix",
       shots: 7,
+      timeLimit: 45,
       targets: [
         { rx: 0.19, ry: 0.50, radius: 29, pattern: "patrol", speedX: 1.25, ampX: 62, ampY: 52, phase: 0.3, bonus: 1.8 },
         { rx: 0.81, ry: 0.50, radius: 29, pattern: "diagonal", speedX: 1.8, ampX: 62, ampY: -54, phase: 1.2, bonus: 1.8 },
@@ -209,9 +214,12 @@
 
   const hudRound = document.getElementById("hudRound");
   const hudScore = document.getElementById("hudScore");
+  const hudCurrentScore = document.getElementById("hudCurrentScore");
   const hudBest = document.getElementById("hudBest");
   const hudStreak = document.getElementById("hudStreak");
   const streakCard = document.getElementById("streakCard");
+  const hudTimer = document.getElementById("hudTimer");
+  const timerCard = document.getElementById("timerCard");
   const hudBalls = document.getElementById("hudBalls");
   const objectiveText = document.getElementById("objectiveText");
 
@@ -340,6 +348,22 @@
       });
     }
 
+    playTick() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.06);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+
     playWhistle() {
       if (this.muted || !this.ctx) return;
       const now = this.ctx.currentTime;
@@ -378,11 +402,15 @@
     phase: "menu", // menu | aim | charge | flight | roundTransition | gameover
     roundIndex: 0,
     score: 0,
+    roundScore: 0,
     displayScore: 0,
     scoreHistory: [],
     bestScore: loadBestScore(),
     streak: 0,
     shotsLeft: 5,
+    timeLeft: 35,
+    roundTimeLimit: 35,
+    lastTickSecond: 35,
     totalShots: 0,
     hits: 0,
     bullseyes: 0,
@@ -508,7 +536,11 @@
     const speedBoost = 1 + loopCount * 0.2;
     const radiusScale = Math.max(0.76, 1 - loopCount * 0.08);
 
+    state.roundScore = 0;
     state.shotsLeft = def.shots;
+    state.roundTimeLimit = Math.max(25, (def.timeLimit || 35) - loopCount * 3);
+    state.timeLeft = state.roundTimeLimit;
+    state.lastTickSecond = Math.ceil(state.timeLeft);
     state.targets = def.targets.map((t, i) => {
       const baseX = GOAL.left + GOAL.width * t.rx;
       const baseY = GOAL.top + GOAL.height * t.ry;
@@ -642,6 +674,7 @@
     loop.paused = false;
 
     state.score = 0;
+    state.roundScore = 0;
     state.displayScore = 0;
     state.scoreHistory = [];
     state.streak = 0;
@@ -675,7 +708,7 @@
     roundBanner.hidden = true;
   }
 
-  function endGame() {
+  function endGame(reason = "shots") {
     state.phase = "gameover";
     sfx.playWhistle();
 
@@ -684,6 +717,9 @@
       saveBestScore(state.bestScore);
       endBadge.textContent = "NEW RECORD";
       endTitle.textContent = "Champion Finish!";
+    } else if (reason === "timeout") {
+      endBadge.textContent = "TIME UP";
+      endTitle.textContent = "Clock Expired!";
     } else {
       endBadge.textContent = "FULL TIME";
       endTitle.textContent = "Final Whistle!";
@@ -719,6 +755,7 @@
   function addPoints(amount, meta = {}) {
     if (amount <= 0) return;
     state.score += amount;
+    state.roundScore += amount;
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
       saveBestScore(state.bestScore);
@@ -732,6 +769,7 @@
       curlBonus: Boolean(meta.curlBonus),
       isBonusTarget: Boolean(meta.isBonusTarget),
       round: state.roundIndex + 1,
+      roundScoreAfter: state.roundScore,
       totalAfter: state.score,
     });
     if (state.scoreHistory.length > 50) {
@@ -744,10 +782,27 @@
     hudScore.classList.add("score-pop");
   }
 
+  function formatTimer(seconds) {
+    const clamped = Math.max(0, Math.ceil(seconds));
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function updateTimerHUD() {
+    if (!hudTimer || !timerCard) return;
+    hudTimer.textContent = formatTimer(state.timeLeft);
+    const ceilSec = Math.ceil(state.timeLeft);
+    timerCard.classList.toggle("warn", ceilSec <= 10 && ceilSec > 5);
+    timerCard.classList.toggle("danger", ceilSec <= 5 && ceilSec >= 0);
+  }
+
   function updateHUD() {
     hudRound.textContent = String(state.roundIndex + 1);
     hudScore.textContent = String(Math.round(state.displayScore));
+    if (hudCurrentScore) hudCurrentScore.textContent = String(state.roundScore);
     hudBest.textContent = String(state.bestScore);
+    updateTimerHUD();
 
     const multiplier = getStreakMultiplier();
     hudStreak.textContent = `x${multiplier}`;
@@ -1278,11 +1333,16 @@
     const aliveCount = state.targets.filter((t) => t.alive).length;
 
     if (aliveCount === 0) {
-      // Bonus points for unused balls!
-      const bonus = state.shotsLeft * 75;
+      // Bonus points for unused balls & remaining countdown seconds!
+      const ballBonus = state.shotsLeft * 75;
+      const timeBonus = Math.ceil(Math.max(0, state.timeLeft)) * 10;
+      const bonus = ballBonus + timeBonus;
       if (bonus > 0) {
         addPoints(bonus, { reason: "clearBonus" });
-        spawnPopup(GOAL.centerX, GOAL.top + 80, `CLEAR BONUS +${bonus}`, "#38e89e", 1.3);
+        spawnPopup(GOAL.centerX, GOAL.top + 80, `CLEAR BONUS +${bonus}`, "#38e89e", 1.25);
+        if (timeBonus > 0) {
+          spawnPopup(GOAL.centerX, GOAL.top + 114, `TIME BONUS +${timeBonus}`, "#69dcff", 0.92);
+        }
       }
       state.phase = "roundTransition";
       state.transitionTimer = 1.65;
@@ -1294,7 +1354,12 @@
     }
 
     if (state.shotsLeft <= 0) {
-      endGame();
+      endGame("shots");
+      return;
+    }
+
+    if (state.timeLeft <= 0) {
+      endGame("timeout");
       return;
     }
 
@@ -1320,6 +1385,24 @@
       const step = diff * Math.min(1, dt * 11);
       state.displayScore = Math.abs(diff) < 1 ? state.score : state.displayScore + step;
       hudScore.textContent = String(Math.round(state.displayScore));
+    }
+
+    // Round countdown timer (ticks only during active play)
+    if (state.phase === "aim" || state.phase === "charge" || state.phase === "flight") {
+      state.timeLeft = Math.max(0, state.timeLeft - dt);
+      const ceilSec = Math.ceil(state.timeLeft);
+      if (ceilSec < state.lastTickSecond) {
+        state.lastTickSecond = ceilSec;
+        if (ceilSec <= 5 && ceilSec > 0) {
+          sfx.playTick();
+        }
+      }
+      updateTimerHUD();
+
+      if (state.timeLeft <= 0 && state.phase !== "flight") {
+        endGame("timeout");
+        return;
+      }
     }
 
     // Keyboard reticle aiming (hold Shift for fine precision)
@@ -2998,11 +3081,17 @@
       })),
     getScoreState: () => ({
       score: state.score,
+      roundScore: state.roundScore,
       displayScore: Math.round(state.displayScore),
       bestScore: state.bestScore,
       streak: state.streak,
       multiplier: getStreakMultiplier(),
       history: state.scoreHistory.slice(-10),
+    }),
+    getTimerState: () => ({
+      timeLeft: Number(state.timeLeft.toFixed(2)),
+      roundTimeLimit: state.roundTimeLimit,
+      formatted: formatTimer(state.timeLeft),
     }),
     getLastCollision: () => (state.lastCollision ? { ...state.lastCollision } : null),
     checkCollisionAt: (x, y, radius = BALL.goalRadius) => {
