@@ -1,0 +1,1602 @@
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------------------------
+  // Constants & Geometry (logical 1280 x 720 pitch space)
+  // ---------------------------------------------------------------------------
+  const WIDTH = 1280;
+  const HEIGHT = 720;
+
+  const GOAL = {
+    left: 290,
+    right: 990,
+    top: 205,
+    bottom: 439,
+    postWidth: 11,
+    crossbarHeight: 11,
+    backInsetX: 52,
+    backInsetY: 26,
+    get width() {
+      return this.right - this.left;
+    },
+    get height() {
+      return this.bottom - this.top;
+    },
+    get centerX() {
+      return (this.left + this.right) / 2;
+    },
+  };
+
+  const BALL = {
+    startX: WIDTH / 2,
+    startY: 636,
+    startRadius: 31,
+    goalRadius: 12,
+    minAimX: GOAL.left - 110,
+    maxAimX: GOAL.right + 110,
+    minAimY: GOAL.top - 75,
+    maxAimY: GOAL.bottom + 30,
+  };
+
+  const BEST_SCORE_KEY = "target_soccer_phase1_best";
+
+  // Round definitions (Phase 1 progression)
+  const ROUNDS = [
+    {
+      label: "Round 1: Warm-Up Corners",
+      shots: 5,
+      targets: [
+        { rx: 0.16, ry: 0.30, radius: 44, speedX: 0, ampX: 0, bonus: 1 },
+        { rx: 0.84, ry: 0.30, radius: 44, speedX: 0, ampX: 0, bonus: 1 },
+        { rx: 0.50, ry: 0.62, radius: 46, speedX: 0, ampX: 0, bonus: 1 },
+      ],
+    },
+    {
+      label: "Round 2: Top Bins",
+      shots: 5,
+      targets: [
+        { rx: 0.12, ry: 0.22, radius: 38, speedX: 0, ampX: 0, bonus: 1.2 },
+        { rx: 0.88, ry: 0.22, radius: 38, speedX: 0, ampX: 0, bonus: 1.2 },
+        { rx: 0.50, ry: 0.34, radius: 36, speedX: 1.15, ampX: 110, phase: 0, bonus: 1.2 },
+      ],
+    },
+    {
+      label: "Round 3: Moving Targets",
+      shots: 6,
+      targets: [
+        { rx: 0.30, ry: 0.28, radius: 36, speedX: 1.35, ampX: 105, phase: 0.4, bonus: 1.4 },
+        { rx: 0.70, ry: 0.66, radius: 38, speedX: 1.55, ampX: 120, phase: 2.1, bonus: 1.4 },
+        { rx: 0.50, ry: 0.46, radius: 30, speedX: 2.0, ampX: 180, phase: 1.2, bonus: 1.6 },
+      ],
+    },
+    {
+      label: "Round 4: Sniper Challenge",
+      shots: 6,
+      targets: [
+        { rx: 0.11, ry: 0.20, radius: 30, speedX: 0, ampX: 0, bonus: 1.8 },
+        { rx: 0.89, ry: 0.20, radius: 30, speedX: 0, ampX: 0, bonus: 1.8 },
+        { rx: 0.50, ry: 0.28, radius: 32, speedX: 1.9, ampX: 170, phase: 0, bonus: 1.8 },
+        { rx: 0.50, ry: 0.72, radius: 32, speedX: 2.2, ampX: 190, phase: Math.PI, bonus: 1.8 },
+      ],
+    },
+  ];
+
+  // ---------------------------------------------------------------------------
+  // DOM Elements
+  // ---------------------------------------------------------------------------
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const hudRound = document.getElementById("hudRound");
+  const hudScore = document.getElementById("hudScore");
+  const hudBest = document.getElementById("hudBest");
+  const hudStreak = document.getElementById("hudStreak");
+  const streakCard = document.getElementById("streakCard");
+  const hudBalls = document.getElementById("hudBalls");
+  const objectiveText = document.getElementById("objectiveText");
+
+  const startOverlay = document.getElementById("startOverlay");
+  const gameOverOverlay = document.getElementById("gameOverOverlay");
+  const roundBanner = document.getElementById("roundBanner");
+  const bannerSub = document.getElementById("bannerSub");
+  const bannerTitle = document.getElementById("bannerTitle");
+
+  const btnStart = document.getElementById("btnStart");
+  const btnPlayAgain = document.getElementById("btnPlayAgain");
+  const btnMute = document.getElementById("btnMute");
+  const muteIcon = document.getElementById("muteIcon");
+  const btnRestart = document.getElementById("btnRestart");
+
+  const statScore = document.getElementById("statScore");
+  const statBest = document.getElementById("statBest");
+  const statAccuracy = document.getElementById("statAccuracy");
+  const statBullseyes = document.getElementById("statBullseyes");
+  const endBadge = document.getElementById("endBadge");
+  const endTitle = document.getElementById("endTitle");
+
+  // ---------------------------------------------------------------------------
+  // Web Audio Synthesizer (zero external assets)
+  // ---------------------------------------------------------------------------
+  class SoundFX {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+
+    unlock() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          this.ctx = new AudioCtx();
+        }
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      return this.muted;
+    }
+
+    playKick(power) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(140 + power * 60, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+      gain.gain.setValueAtTime(0.35 + power * 0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    }
+
+    playNet() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.18);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(900, now);
+      filter.Q.setValueAtTime(0.9, now);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      noise.start(now);
+    }
+
+    playTargetHit(isBullseye) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const notes = isBullseye ? [523.25, 659.25, 783.99, 1046.5] : [440, 587.33];
+      notes.forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = isBullseye ? "sine" : "triangle";
+        const start = now + idx * 0.045;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.16, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.25);
+      });
+    }
+
+    playPost() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      [320, 485].forEach((freq, i) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.88, now + 0.28);
+        gain.gain.setValueAtTime(i === 0 ? 0.14 : 0.09, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.32);
+      });
+    }
+
+    playWhistle() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      const gain = this.ctx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(2650, now);
+      lfo.frequency.setValueAtTime(34, now);
+      lfoGain.gain.setValueAtTime(110, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.03);
+      gain.gain.setValueAtTime(0.12, now + 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      lfo.start(now);
+      osc.stop(now + 0.38);
+      lfo.stop(now + 0.38);
+    }
+  }
+
+  const sfx = new SoundFX();
+
+  // ---------------------------------------------------------------------------
+  // Game State
+  // ---------------------------------------------------------------------------
+  const state = {
+    phase: "menu", // menu | aim | charge | flight | roundTransition | gameover
+    roundIndex: 0,
+    score: 0,
+    bestScore: loadBestScore(),
+    streak: 0,
+    shotsLeft: 5,
+    totalShots: 0,
+    hits: 0,
+    bullseyes: 0,
+    elapsed: 0,
+    transitionTimer: 0,
+    shakeTime: 0,
+    shakeStrength: 0,
+
+    // Aiming & Power
+    aimX: GOAL.centerX,
+    aimY: GOAL.top + GOAL.height * 0.44,
+    power: 0,
+    powerDir: 1,
+    powerOscillating: false,
+
+    // Keyboard input flags
+    keys: {
+      ArrowLeft: false,
+      ArrowRight: false,
+      ArrowUp: false,
+      ArrowDown: false,
+      KeyA: false,
+      KeyD: false,
+      KeyW: false,
+      KeyS: false,
+    },
+
+    // Active entities
+    targets: [],
+    particles: [],
+    popups: [],
+    trail: [],
+    crowdLights: [],
+
+    // Net ripple effect
+    netRipple: { x: GOAL.centerX, y: GOAL.top + 100, strength: 0, time: 0 },
+
+    // Ball flight state
+    ball: {
+      x: BALL.startX,
+      y: BALL.startY,
+      radius: BALL.startRadius,
+      shadowY: BALL.startY + 22,
+      spin: 0,
+      active: false,
+      t: 0,
+      duration: 0.55,
+      targetX: GOAL.centerX,
+      targetY: GOAL.top + 100,
+      arcHeight: 45,
+      power: 0.7,
+      outcome: null, // null | goal | post | miss
+      resolved: false,
+      postVx: 0,
+      postVy: 0,
+      settleTimer: 0,
+    },
+  };
+
+  // Pre-generate blurred stadium crowd lights for consistent cozy atmosphere
+  for (let i = 0; i < 110; i++) {
+    state.crowdLights.push({
+      x: Math.random() * WIDTH,
+      y: 78 + Math.random() * 145,
+      r: 1.5 + Math.random() * 2.8,
+      hue: Math.random() < 0.15 ? "#ffcf4d" : Math.random() < 0.35 ? "#7ce7ff" : "#ffffff",
+      alpha: 0.18 + Math.random() * 0.42,
+      twinkleOffset: Math.random() * Math.PI * 2,
+      twinkleSpeed: 1.2 + Math.random() * 2.4,
+    });
+  }
+
+  function loadBestScore() {
+    try {
+      const saved = localStorage.getItem(BEST_SCORE_KEY);
+      return saved ? Math.max(0, parseInt(saved, 10) || 0) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function saveBestScore(value) {
+    try {
+      localStorage.setItem(BEST_SCORE_KEY, String(value));
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Round & Entity Setup
+  // ---------------------------------------------------------------------------
+  function loadRound(index) {
+    state.roundIndex = index;
+    const def = ROUNDS[index % ROUNDS.length];
+    const loopCount = Math.floor(index / ROUNDS.length);
+    const speedBoost = 1 + loopCount * 0.2;
+    const radiusScale = Math.max(0.76, 1 - loopCount * 0.08);
+
+    state.shotsLeft = def.shots;
+    state.targets = def.targets.map((t, i) => {
+      const baseX = GOAL.left + GOAL.width * t.rx;
+      const baseY = GOAL.top + GOAL.height * t.ry;
+      return {
+        id: i,
+        baseX,
+        baseY,
+        x: baseX,
+        y: baseY,
+        radius: t.radius * radiusScale,
+        speedX: t.speedX * speedBoost,
+        ampX: t.ampX,
+        phase: t.phase || 0,
+        bonus: t.bonus + loopCount * 0.3,
+        alive: true,
+        hitAnim: 0,
+        shatterTimer: 0,
+      };
+    });
+
+    objectiveText.textContent =
+      loopCount > 0
+        ? `Overtime Round ${index + 1}: Faster targets!`
+        : def.label;
+
+    resetBall();
+    updateHUD();
+  }
+
+  function resetBall() {
+    state.ball.x = BALL.startX;
+    state.ball.y = BALL.startY;
+    state.ball.radius = BALL.startRadius;
+    state.ball.shadowY = BALL.startY + 24;
+    state.ball.active = false;
+    state.ball.t = 0;
+    state.ball.resolved = false;
+    state.ball.outcome = null;
+    state.ball.settleTimer = 0;
+    state.trail.length = 0;
+    state.power = 0;
+    state.powerDir = 1;
+    state.powerOscillating = false;
+  }
+
+  function startNewGame() {
+    sfx.unlock();
+    sfx.playWhistle();
+
+    state.score = 0;
+    state.streak = 0;
+    state.totalShots = 0;
+    state.hits = 0;
+    state.bullseyes = 0;
+    state.particles.length = 0;
+    state.popups.length = 0;
+    state.aimX = GOAL.centerX;
+    state.aimY = GOAL.top + GOAL.height * 0.45;
+
+    startOverlay.hidden = true;
+    gameOverOverlay.hidden = true;
+    roundBanner.hidden = true;
+
+    loadRound(0);
+    state.phase = "aim";
+    updateHUD();
+  }
+
+  function showRoundBanner(sub, title) {
+    bannerSub.textContent = sub;
+    bannerTitle.textContent = title;
+    roundBanner.hidden = false;
+  }
+
+  function hideRoundBanner() {
+    roundBanner.hidden = true;
+  }
+
+  function endGame() {
+    state.phase = "gameover";
+    sfx.playWhistle();
+
+    if (state.score > state.bestScore) {
+      state.bestScore = state.score;
+      saveBestScore(state.bestScore);
+      endBadge.textContent = "NEW RECORD";
+      endTitle.textContent = "Champion Finish!";
+    } else {
+      endBadge.textContent = "FULL TIME";
+      endTitle.textContent = "Final Whistle!";
+    }
+
+    const accuracy = state.totalShots > 0 ? Math.round((state.hits / state.totalShots) * 100) : 0;
+    statScore.textContent = String(state.score);
+    statBest.textContent = String(state.bestScore);
+    statAccuracy.textContent = `${accuracy}%`;
+    statBullseyes.textContent = String(state.bullseyes);
+
+    updateHUD();
+    gameOverOverlay.hidden = false;
+  }
+
+  function updateHUD() {
+    hudRound.textContent = String(state.roundIndex + 1);
+    hudScore.textContent = String(state.score);
+    hudBest.textContent = String(state.bestScore);
+
+    const multiplier = getStreakMultiplier();
+    hudStreak.textContent = `x${multiplier}`;
+    streakCard.classList.toggle("hot", multiplier >= 2);
+
+    const def = ROUNDS[state.roundIndex % ROUNDS.length];
+    const maxBalls = def.shots;
+    hudBalls.innerHTML = "";
+    for (let i = 0; i < maxBalls; i++) {
+      const pip = document.createElement("span");
+      pip.className = "ball-pip" + (i >= state.shotsLeft ? " used" : "");
+      hudBalls.appendChild(pip);
+    }
+  }
+
+  function getStreakMultiplier() {
+    return Math.min(4, 1 + Math.floor(state.streak / 2));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Effects: Particles, Floating Score Popups, Screen Shake
+  // ---------------------------------------------------------------------------
+  function triggerShake(strength, duration) {
+    state.shakeStrength = Math.max(state.shakeStrength, strength);
+    state.shakeTime = Math.max(state.shakeTime, duration);
+  }
+
+  function spawnPopup(x, y, text, color = "#ffffff", scale = 1) {
+    state.popups.push({
+      x,
+      y,
+      text,
+      color,
+      scale,
+      life: 1.0,
+      maxLife: 1.05,
+      vy: -56,
+    });
+  }
+
+  function spawnParticles(x, y, count, palette, speed = 260) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const mag = (0.3 + Math.random() * 0.85) * speed;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * mag,
+        vy: Math.sin(angle) * mag - 70,
+        size: 3 + Math.random() * 5,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9,
+        gravity: 480,
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input Handling (Pointer + Touch + Keyboard)
+  // ---------------------------------------------------------------------------
+  function pointerToCanvas(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * WIDTH,
+      y: ((clientY - rect.top) / rect.height) * HEIGHT,
+    };
+  }
+
+  function clampAim(x, y) {
+    state.aimX = Math.max(BALL.minAimX, Math.min(BALL.maxAimX, x));
+    state.aimY = Math.max(BALL.minAimY, Math.min(BALL.maxAimY, y));
+  }
+
+  function beginCharge() {
+    if (state.phase !== "aim") return;
+    sfx.unlock();
+    state.phase = "charge";
+    state.power = 0.08;
+    state.powerDir = 1;
+    state.powerOscillating = true;
+  }
+
+  function releaseShot() {
+    if (state.phase !== "charge") return;
+    state.powerOscillating = false;
+
+    const p = Math.max(0.18, Math.min(1.0, state.power));
+    state.shotsLeft = Math.max(0, state.shotsLeft - 1);
+    state.totalShots += 1;
+    updateHUD();
+
+    // Sweet-spot physics: 0.55 - 0.85 hits dead-on the reticle
+    let offsetX = 0;
+    let offsetY = 0;
+    if (p < 0.50) {
+      // Weak shot dips below the reticle
+      const weakness = (0.50 - p) / 0.35;
+      offsetY = weakness * 48;
+    } else if (p > 0.88) {
+      // Overpowered shot lifts slightly with small spread
+      const excess = (p - 0.88) / 0.12;
+      offsetY = -excess * 26;
+      offsetX = (Math.random() - 0.5) * 26 * excess;
+    }
+
+    state.ball.active = true;
+    state.ball.t = 0;
+    state.ball.power = p;
+    state.ball.duration = 0.78 - p * 0.34;
+    state.ball.targetX = state.aimX + offsetX;
+    state.ball.targetY = state.aimY + offsetY;
+    state.ball.arcHeight = 62 - p * 34;
+    state.ball.resolved = false;
+    state.ball.outcome = null;
+    state.ball.spin = ((state.ball.targetX - BALL.startX) / 360) * (10 + p * 8);
+    state.trail.length = 0;
+
+    state.phase = "flight";
+    sfx.playKick(p);
+  }
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (state.phase === "aim" || state.phase === "charge") {
+      const pt = pointerToCanvas(e.clientX, e.clientY);
+      clampAim(pt.x, pt.y);
+    }
+  });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (state.phase === "aim") {
+      const pt = pointerToCanvas(e.clientX, e.clientY);
+      clampAim(pt.x, pt.y);
+      canvas.setPointerCapture(e.pointerId);
+      beginCharge();
+    }
+  });
+
+  canvas.addEventListener("pointerup", () => {
+    if (state.phase === "charge") {
+      releaseShot();
+    }
+  });
+
+  canvas.addEventListener("pointercancel", () => {
+    if (state.phase === "charge") {
+      releaseShot();
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code in state.keys) {
+      state.keys[e.code] = true;
+      e.preventDefault();
+    }
+    if (e.code === "Space" && !e.repeat) {
+      e.preventDefault();
+      if (state.phase === "menu") {
+        startNewGame();
+      } else if (state.phase === "aim") {
+        beginCharge();
+      }
+    }
+    if (e.code === "KeyR" && !e.repeat && state.phase !== "menu") {
+      startNewGame();
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code in state.keys) {
+      state.keys[e.code] = false;
+    }
+    if (e.code === "Space" && state.phase === "charge") {
+      e.preventDefault();
+      releaseShot();
+    }
+  });
+
+  btnStart.addEventListener("click", startNewGame);
+  btnPlayAgain.addEventListener("click", startNewGame);
+  btnRestart.addEventListener("click", startNewGame);
+  btnMute.addEventListener("click", () => {
+    sfx.unlock();
+    const muted = sfx.toggleMute();
+    muteIcon.textContent = muted ? "🔇" : "🔊";
+  });
+
+  // ---------------------------------------------------------------------------
+  // Physics & Collision Resolution
+  // ---------------------------------------------------------------------------
+  function resolveGoalPlaneCrossing() {
+    const b = state.ball;
+    b.resolved = true;
+
+    const bx = b.targetX;
+    const by = b.targetY;
+    const r = BALL.goalRadius;
+
+    // Check crossbar / goalposts first (forgiving inner edge so great shots stay in)
+    const hitLeftPost =
+      Math.abs(bx - GOAL.left) < GOAL.postWidth * 0.72 + r * 0.45 &&
+      by >= GOAL.top - 8 &&
+      by <= GOAL.bottom + 8;
+    const hitRightPost =
+      Math.abs(bx - GOAL.right) < GOAL.postWidth * 0.72 + r * 0.45 &&
+      by >= GOAL.top - 8 &&
+      by <= GOAL.bottom + 8;
+    const hitCrossbar =
+      Math.abs(by - GOAL.top) < GOAL.crossbarHeight * 0.72 + r * 0.45 &&
+      bx >= GOAL.left - 8 &&
+      bx <= GOAL.right + 8;
+
+    if (hitLeftPost || hitRightPost || hitCrossbar) {
+      b.outcome = "post";
+      b.postVx = (bx - GOAL.centerX) * 0.5 + (Math.random() - 0.5) * 160;
+      b.postVy = hitCrossbar ? -180 : -110;
+      state.streak = 0;
+      sfx.playPost();
+      triggerShake(10, 0.24);
+      spawnParticles(bx, by, 18, ["#ffffff", "#ffcf4d", "#d8e6ef"], 280);
+      spawnPopup(bx, by - 22, "POST!", "#ffcf4d", 1.15);
+      updateHUD();
+      return;
+    }
+
+    const insideGoal =
+      bx > GOAL.left + 4 &&
+      bx < GOAL.right - 4 &&
+      by > GOAL.top + 4 &&
+      by < GOAL.bottom + 8;
+
+    if (!insideGoal) {
+      b.outcome = "miss";
+      state.streak = 0;
+      spawnPopup(
+        Math.max(120, Math.min(WIDTH - 120, bx)),
+        Math.max(120, Math.min(HEIGHT - 120, by - 16)),
+        "WIDE!",
+        "#ff7685",
+        1.05
+      );
+      updateHUD();
+      return;
+    }
+
+    // Inside goal mouth
+    b.outcome = "goal";
+    sfx.playNet();
+    state.netRipple.x = bx;
+    state.netRipple.y = by;
+    state.netRipple.strength = 14 + b.power * 10;
+    state.netRipple.time = 0;
+
+    // Find closest living target hit
+    let hitTarget = null;
+    let bestDist = Infinity;
+    for (const target of state.targets) {
+      if (!target.alive) continue;
+      const dist = Math.hypot(bx - target.x, by - target.y);
+      if (dist <= target.radius + r * 0.65 && dist < bestDist) {
+        bestDist = dist;
+        hitTarget = target;
+      }
+    }
+
+    if (hitTarget) {
+      hitTarget.alive = false;
+      hitTarget.shatterTimer = 0.01;
+      state.hits += 1;
+      state.streak += 1;
+
+      const ratio = bestDist / hitTarget.radius;
+      let basePoints = 50;
+      let callout = "TARGET HIT!";
+      let color = "#38e89e";
+      let isBullseye = false;
+
+      if (ratio <= 0.34) {
+        basePoints = 200;
+        callout = "BULLSEYE!";
+        color = "#ffcf4d";
+        isBullseye = true;
+        state.bullseyes += 1;
+      } else if (ratio <= 0.68) {
+        basePoints = 100;
+        callout = "GREAT SHOT!";
+        color = "#63f5b8";
+      }
+
+      const multiplier = getStreakMultiplier();
+      const awarded = Math.round(basePoints * hitTarget.bonus * multiplier);
+      state.score += awarded;
+      if (state.score > state.bestScore) {
+        state.bestScore = state.score;
+        saveBestScore(state.bestScore);
+      }
+
+      sfx.playTargetHit(isBullseye);
+      triggerShake(isBullseye ? 9 : 5, isBullseye ? 0.22 : 0.14);
+      spawnParticles(
+        hitTarget.x,
+        hitTarget.y,
+        isBullseye ? 36 : 22,
+        isBullseye ? ["#ffcf4d", "#fff1a8", "#ff5b6e", "#ffffff"] : ["#38e89e", "#ff5b6e", "#ffffff"],
+        isBullseye ? 340 : 260
+      );
+      spawnPopup(hitTarget.x, hitTarget.y - 26, `${callout} +${awarded}`, color, isBullseye ? 1.25 : 1.05);
+      if (multiplier >= 2) {
+        spawnPopup(hitTarget.x, hitTarget.y - 60, `STREAK x${multiplier}`, "#ffcf4d", 0.9);
+      }
+    } else {
+      // Ball hit the net without breaking a target
+      state.streak = 0;
+      spawnPopup(bx, by - 20, "NO TARGET", "#dbe7f0", 0.95);
+    }
+
+    updateHUD();
+  }
+
+  function finishShotSequence() {
+    const aliveCount = state.targets.filter((t) => t.alive).length;
+
+    if (aliveCount === 0) {
+      // Bonus points for unused balls!
+      const bonus = state.shotsLeft * 75;
+      if (bonus > 0) {
+        state.score += bonus;
+        if (state.score > state.bestScore) {
+          state.bestScore = state.score;
+          saveBestScore(state.bestScore);
+        }
+        spawnPopup(GOAL.centerX, GOAL.top + 80, `CLEAR BONUS +${bonus}`, "#38e89e", 1.3);
+      }
+      state.phase = "roundTransition";
+      state.transitionTimer = 1.65;
+      showRoundBanner("ROUND CLEAR!", `Round ${state.roundIndex + 2}`);
+      sfx.playTargetHit(true);
+      updateHUD();
+      return;
+    }
+
+    if (state.shotsLeft <= 0) {
+      endGame();
+      return;
+    }
+
+    resetBall();
+    state.phase = "aim";
+  }
+
+  // ---------------------------------------------------------------------------
+  // Update Loop
+  // ---------------------------------------------------------------------------
+  function update(dt) {
+    state.elapsed += dt;
+
+    // Keyboard reticle aiming
+    if (state.phase === "aim" || state.phase === "charge") {
+      const aimSpeed = 420;
+      let dx = 0;
+      let dy = 0;
+      if (state.keys.ArrowLeft || state.keys.KeyA) dx -= 1;
+      if (state.keys.ArrowRight || state.keys.KeyD) dx += 1;
+      if (state.keys.ArrowUp || state.keys.KeyW) dy -= 1;
+      if (state.keys.ArrowDown || state.keys.KeyS) dy += 1;
+      if (dx !== 0 || dy !== 0) {
+        const len = Math.hypot(dx, dy);
+        clampAim(state.aimX + (dx / len) * aimSpeed * dt, state.aimY + (dy / len) * aimSpeed * dt);
+      }
+    }
+
+    // Power bar oscillation while holding click/Space
+    if (state.phase === "charge" && state.powerOscillating) {
+      const chargeSpeed = 1.18;
+      state.power += state.powerDir * chargeSpeed * dt;
+      if (state.power >= 1) {
+        state.power = 1;
+        state.powerDir = -1;
+      } else if (state.power <= 0.1) {
+        state.power = 0.1;
+        state.powerDir = 1;
+      }
+    }
+
+    // Moving targets update
+    for (const target of state.targets) {
+      if (target.speedX !== 0 && target.alive) {
+        const x = target.baseX + Math.sin(state.elapsed * target.speedX + target.phase) * target.ampX;
+        target.x = Math.max(GOAL.left + target.radius + 14, Math.min(GOAL.right - target.radius - 14, x));
+      }
+      if (!target.alive && target.shatterTimer > 0) {
+        target.shatterTimer += dt;
+      }
+    }
+
+    // Net ripple decay
+    if (state.netRipple.strength > 0.05) {
+      state.netRipple.time += dt;
+      state.netRipple.strength *= Math.pow(0.08, dt);
+    }
+
+    // Screen shake decay
+    if (state.shakeTime > 0) {
+      state.shakeTime = Math.max(0, state.shakeTime - dt);
+      if (state.shakeTime === 0) state.shakeStrength = 0;
+    }
+
+    // Ball flight simulation (perspective projection)
+    if (state.phase === "flight" && state.ball.active) {
+      const b = state.ball;
+      b.t += dt / b.duration;
+
+      if (b.t < 1) {
+        const z0 = 1.0;
+        const z1 = 2.6;
+        const z = z0 + (z1 - z0) * b.t;
+        const s = (1 / z0 - 1 / z) / (1 / z0 - 1 / z1);
+
+        const groundX = BALL.startX + (b.targetX - BALL.startX) * s;
+        const groundY = BALL.startY + (GOAL.bottom - BALL.startY) * s;
+        const targetLift = (GOAL.bottom - b.targetY) * s;
+        const arc = 4 * b.t * (1 - b.t) * b.arcHeight;
+
+        b.x = groundX;
+        b.y = groundY - targetLift - arc;
+        b.shadowY = groundY + 4;
+        b.radius = BALL.startRadius + (BALL.goalRadius - BALL.startRadius) * s;
+
+        state.trail.push({ x: b.x, y: b.y, r: b.radius, alpha: 0.65 });
+        if (state.trail.length > 14) state.trail.shift();
+      } else {
+        if (!b.resolved) {
+          b.x = b.targetX;
+          b.y = b.targetY;
+          b.radius = BALL.goalRadius;
+          resolveGoalPlaneCrossing();
+        }
+
+        b.settleTimer += dt;
+
+        if (b.outcome === "post") {
+          b.x += b.postVx * dt;
+          b.y += b.postVy * dt;
+          b.postVy += 680 * dt;
+          b.radius = Math.min(22, b.radius + 12 * dt);
+        } else if (b.outcome === "goal") {
+          // Ball eases into the net and settles down onto goal turf
+          const settleT = Math.min(1, b.settleTimer / 0.35);
+          b.y += (GOAL.bottom - 10 - b.y) * Math.min(1, dt * 8);
+          b.radius = BALL.goalRadius * (1 - 0.14 * settleT);
+        } else {
+          // Wide shot continues shrinking beyond the goal
+          b.y += 120 * dt;
+          b.radius = Math.max(6, b.radius - 10 * dt);
+        }
+
+        if (b.settleTimer >= 0.72) {
+          b.active = false;
+          finishShotSequence();
+        }
+      }
+    }
+
+    // Round transition timer
+    if (state.phase === "roundTransition") {
+      state.transitionTimer -= dt;
+      if (state.transitionTimer <= 0) {
+        hideRoundBanner();
+        loadRound(state.roundIndex + 1);
+        state.phase = "aim";
+      }
+    }
+
+    // Trail decay
+    for (let i = state.trail.length - 1; i >= 0; i--) {
+      state.trail[i].alpha -= dt * 2.2;
+      if (state.trail[i].alpha <= 0) state.trail.splice(i, 1);
+    }
+
+    // Particles
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+    }
+
+    // Score popups
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pop = state.popups[i];
+      pop.life -= dt;
+      if (pop.life <= 0) {
+        state.popups.splice(i, 1);
+        continue;
+      }
+      pop.y += pop.vy * dt;
+      pop.vy *= Math.pow(0.25, dt);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering
+  // ---------------------------------------------------------------------------
+  function drawSkyAndStadium() {
+    // Night sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, 290);
+    sky.addColorStop(0, "#050f19");
+    sky.addColorStop(0.55, "#0d2233");
+    sky.addColorStop(1, "#183649");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, WIDTH, 310);
+
+    // Subtle stadium floodlight cones
+    const drawBeam = (ox, oy, tx, ty, spread) => {
+      const grad = ctx.createLinearGradient(ox, oy, tx, ty);
+      grad.addColorStop(0, "rgba(255, 250, 224, 0.20)");
+      grad.addColorStop(1, "rgba(255, 250, 224, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(tx - spread, ty);
+      ctx.lineTo(tx + spread, ty);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawBeam(110, 0, 460, 460, 280);
+    drawBeam(1170, 0, 820, 460, 280);
+
+    // Distant tiered stadium stands silhouette
+    ctx.fillStyle = "#0b1a26";
+    ctx.beginPath();
+    ctx.moveTo(0, 250);
+    ctx.lineTo(0, 105);
+    ctx.quadraticCurveTo(WIDTH / 2, 52, WIDTH, 105);
+    ctx.lineTo(WIDTH, 250);
+    ctx.closePath();
+    ctx.fill();
+
+    // Stand deck horizontal lines
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.lineWidth = 2;
+    for (let y = 128; y <= 215; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(WIDTH, y);
+      ctx.stroke();
+    }
+
+    // Crowd bokeh lights / camera flashes
+    for (const light of state.crowdLights) {
+      const twinkle = 0.72 + 0.28 * Math.sin(state.elapsed * light.twinkleSpeed + light.twinkleOffset);
+      ctx.globalAlpha = light.alpha * twinkle;
+      ctx.fillStyle = light.hue;
+      ctx.beginPath();
+      ctx.arc(light.x, light.y, light.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // LED perimeter advertising boards behind goal
+    const boardY = 236;
+    const boardH = 26;
+    const boardGrad = ctx.createLinearGradient(0, boardY, WIDTH, boardY);
+    boardGrad.addColorStop(0, "#0b2e26");
+    boardGrad.addColorStop(0.5, "#114d3d");
+    boardGrad.addColorStop(1, "#0b2e26");
+    ctx.fillStyle = boardGrad;
+    ctx.fillRect(0, boardY, WIDTH, boardH);
+
+    // Board stripe accents
+    ctx.fillStyle = "rgba(56, 232, 158, 0.22)";
+    for (let x = 20; x < WIDTH; x += 160) {
+      ctx.fillRect(x, boardY + 4, 84, boardH - 8);
+    }
+    ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
+    ctx.font = "800 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let x = 140; x < WIDTH; x += 320) {
+      ctx.fillText("TARGET SOCCER", x, boardY + boardH / 2 + 1);
+    }
+  }
+
+  function drawPitch() {
+    // Grass stripes receding into horizon
+    const pitchTop = 262;
+    const baseGrass = ctx.createLinearGradient(0, pitchTop, 0, HEIGHT);
+    baseGrass.addColorStop(0, "#1d6b3c");
+    baseGrass.addColorStop(0.35, "#238045");
+    baseGrass.addColorStop(1, "#185e32");
+    ctx.fillStyle = baseGrass;
+    ctx.fillRect(0, pitchTop, WIDTH, HEIGHT - pitchTop);
+
+    // Horizontal mowing stripes with perspective growth
+    const bands = [262, 278, 300, 329, 366, 415, 478, 558, 654, 720];
+    ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+    for (let i = 0; i < bands.length - 1; i += 2) {
+      ctx.fillRect(0, bands[i], WIDTH, bands[i + 1] - bands[i]);
+    }
+
+    // Center pitch spotlight glow
+    const glow = ctx.createRadialGradient(WIDTH / 2, 470, 80, WIDTH / 2, 470, 620);
+    glow.addColorStop(0, "rgba(180, 255, 210, 0.12)");
+    glow.addColorStop(1, "rgba(0, 0, 0, 0.25)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, pitchTop, WIDTH, HEIGHT - pitchTop);
+
+    // Crisp white chalk lines (perspective)
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.lineWidth = 4;
+
+    // Goal line
+    ctx.beginPath();
+    ctx.moveTo(0, GOAL.bottom);
+    ctx.lineTo(WIDTH, GOAL.bottom);
+    ctx.stroke();
+
+    // 6-yard box
+    ctx.beginPath();
+    ctx.moveTo(210, GOAL.bottom);
+    ctx.lineTo(130, 520);
+    ctx.lineTo(1150, 520);
+    ctx.lineTo(1070, GOAL.bottom);
+    ctx.stroke();
+
+    // Penalty box outer edge
+    ctx.beginPath();
+    ctx.moveTo(95, GOAL.bottom);
+    ctx.lineTo(-40, 695);
+    ctx.moveTo(1185, GOAL.bottom);
+    ctx.lineTo(1320, 695);
+    ctx.stroke();
+
+    // Penalty spot
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.beginPath();
+    ctx.ellipse(BALL.startX, BALL.startY + 23, 18, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawGoalBackAndNet() {
+    const bl = GOAL.left + GOAL.backInsetX;
+    const br = GOAL.right - GOAL.backInsetX;
+    const bt = GOAL.top + GOAL.backInsetY;
+    const bb = GOAL.bottom - 18;
+
+    // Soft shadow inside goal mouth
+    const shade = ctx.createLinearGradient(0, GOAL.top, 0, GOAL.bottom);
+    shade.addColorStop(0, "rgba(0, 0, 0, 0.42)");
+    shade.addColorStop(1, "rgba(0, 0, 0, 0.14)");
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.moveTo(GOAL.left, GOAL.top);
+    ctx.lineTo(GOAL.right, GOAL.top);
+    ctx.lineTo(GOAL.right, GOAL.bottom);
+    ctx.lineTo(GOAL.left, GOAL.bottom);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner back frame stanchions
+    ctx.strokeStyle = "rgba(215, 230, 238, 0.45)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(GOAL.left, GOAL.top);
+    ctx.lineTo(bl, bt);
+    ctx.lineTo(br, bt);
+    ctx.lineTo(GOAL.right, GOAL.top);
+    ctx.moveTo(bl, bt);
+    ctx.lineTo(bl, bb);
+    ctx.lineTo(GOAL.left, GOAL.bottom);
+    ctx.moveTo(br, bt);
+    ctx.lineTo(br, bb);
+    ctx.lineTo(GOAL.right, GOAL.bottom);
+    ctx.moveTo(bl, bb);
+    ctx.lineTo(br, bb);
+    ctx.stroke();
+
+    // Animated back net mesh aligned to the back frame (bl..br, bt..bb)
+    const cols = 22;
+    const rows = 8;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
+    ctx.lineWidth = 1.25;
+
+    const ripplePoint = (x, y) => {
+      if (state.netRipple.strength < 0.2) return { x, y };
+      const dist = Math.hypot(x - state.netRipple.x, y - state.netRipple.y);
+      const falloff = Math.exp(-dist / 130);
+      const wave = Math.sin(dist * 0.08 - state.netRipple.time * 18);
+      const disp = wave * falloff * state.netRipple.strength;
+      return { x: x + disp * 0.35, y: y + disp };
+    };
+
+    // Vertical back-net mesh lines
+    for (let i = 0; i <= cols; i++) {
+      const f = i / cols;
+      const bx = bl + (br - bl) * f;
+      ctx.beginPath();
+      for (let j = 0; j <= rows; j++) {
+        const g = j / rows;
+        const py = bt + (bb - bt) * g;
+        const warped = ripplePoint(bx, py);
+        if (j === 0) ctx.moveTo(warped.x, warped.y);
+        else ctx.lineTo(warped.x, warped.y);
+      }
+      ctx.stroke();
+    }
+
+    // Horizontal back-net mesh lines
+    for (let j = 0; j <= rows; j++) {
+      const g = j / rows;
+      const py = bt + (bb - bt) * g;
+      ctx.beginPath();
+      for (let i = 0; i <= cols; i++) {
+        const f = i / cols;
+        const bx = bl + (br - bl) * f;
+        const warped = ripplePoint(bx, py);
+        if (i === 0) ctx.moveTo(warped.x, warped.y);
+        else ctx.lineTo(warped.x, warped.y);
+      }
+      ctx.stroke();
+    }
+
+    // Top roof net lines connecting crossbar to back frame
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    for (let i = 0; i <= cols; i++) {
+      const f = i / cols;
+      const fx = GOAL.left + (GOAL.right - GOAL.left) * f;
+      const bx = bl + (br - bl) * f;
+      ctx.beginPath();
+      ctx.moveTo(fx, GOAL.top);
+      ctx.lineTo(bx, bt);
+      ctx.stroke();
+    }
+    for (let j = 1; j <= 3; j++) {
+      const f = j / 4;
+      ctx.beginPath();
+      ctx.moveTo(GOAL.left + (bl - GOAL.left) * f, GOAL.top + (bt - GOAL.top) * f);
+      ctx.lineTo(GOAL.right + (br - GOAL.right) * f, GOAL.top + (bt - GOAL.top) * f);
+      ctx.stroke();
+    }
+
+    // Side net grids
+    for (let i = 1; i <= 5; i++) {
+      const f = i / 6;
+      // Left side net
+      ctx.beginPath();
+      ctx.moveTo(GOAL.left + (bl - GOAL.left) * f, GOAL.top + (bt - GOAL.top) * f);
+      ctx.lineTo(GOAL.left + (bl - GOAL.left) * f, GOAL.bottom + (bb - GOAL.bottom) * f);
+      ctx.stroke();
+      // Right side net
+      ctx.beginPath();
+      ctx.moveTo(GOAL.right + (br - GOAL.right) * f, GOAL.top + (bt - GOAL.top) * f);
+      ctx.lineTo(GOAL.right + (br - GOAL.right) * f, GOAL.bottom + (bb - GOAL.bottom) * f);
+      ctx.stroke();
+    }
+    for (let j = 1; j <= rows - 1; j++) {
+      const g = j / rows;
+      // Left side horizontal
+      ctx.beginPath();
+      ctx.moveTo(GOAL.left, GOAL.top + (GOAL.bottom - GOAL.top) * g);
+      ctx.lineTo(bl, bt + (bb - bt) * g);
+      ctx.stroke();
+      // Right side horizontal
+      ctx.beginPath();
+      ctx.moveTo(GOAL.right, GOAL.top + (GOAL.bottom - GOAL.top) * g);
+      ctx.lineTo(br, bt + (bb - bt) * g);
+      ctx.stroke();
+    }
+  }
+
+  function drawTargets() {
+    for (const target of state.targets) {
+      if (!target.alive) {
+        // Brief flash fade on shatter
+        if (target.shatterTimer > 0 && target.shatterTimer < 0.24) {
+          const alpha = 1 - target.shatterTimer / 0.24;
+          const expand = 1 + target.shatterTimer * 2.4;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = "#ffcf4d";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(target.x, target.y, target.radius * expand, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        continue;
+      }
+
+      const pulse = 1 + Math.sin(state.elapsed * 4 + target.id) * 0.03;
+      const r = target.radius * pulse;
+
+      // Subtle hanging strap to crossbar
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(target.x, GOAL.top + 4);
+      ctx.lineTo(target.x, target.y - r);
+      ctx.stroke();
+
+      // Target glow
+      const glow = ctx.createRadialGradient(target.x, target.y, r * 0.2, target.x, target.y, r * 1.45);
+      glow.addColorStop(0, "rgba(255, 91, 110, 0.35)");
+      glow.addColorStop(1, "rgba(255, 91, 110, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Concentric bullseye rings
+      const rings = [
+        { scale: 1.0, color: "#e6394d" },
+        { scale: 0.72, color: "#ffffff" },
+        { scale: 0.44, color: "#e6394d" },
+        { scale: 0.20, color: "#ffcf4d" },
+      ];
+      for (const ring of rings) {
+        ctx.fillStyle = ring.color;
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, r * ring.scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Crisp outer rim
+      ctx.strokeStyle = "rgba(10, 20, 28, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  function drawGoalFrame() {
+    const pw = GOAL.postWidth;
+    const ch = GOAL.crossbarHeight;
+
+    // Ground contact shadows under posts
+    ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+    ctx.beginPath();
+    ctx.ellipse(GOAL.left, GOAL.bottom + 2, 16, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(GOAL.right, GOAL.bottom + 2, 16, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Left post gradient
+    const leftGrad = ctx.createLinearGradient(GOAL.left - pw / 2, 0, GOAL.left + pw / 2, 0);
+    leftGrad.addColorStop(0, "#cfdce3");
+    leftGrad.addColorStop(0.5, "#ffffff");
+    leftGrad.addColorStop(1, "#9fb2bc");
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(GOAL.left - pw / 2, GOAL.top - ch / 2, pw, GOAL.height + ch / 2);
+
+    // Right post gradient
+    const rightGrad = ctx.createLinearGradient(GOAL.right - pw / 2, 0, GOAL.right + pw / 2, 0);
+    rightGrad.addColorStop(0, "#9fb2bc");
+    rightGrad.addColorStop(0.5, "#ffffff");
+    rightGrad.addColorStop(1, "#cfdce3");
+    ctx.fillStyle = rightGrad;
+    ctx.fillRect(GOAL.right - pw / 2, GOAL.top - ch / 2, pw, GOAL.height + ch / 2);
+
+    // Crossbar gradient
+    const barGrad = ctx.createLinearGradient(0, GOAL.top - ch / 2, 0, GOAL.top + ch / 2);
+    barGrad.addColorStop(0, "#ffffff");
+    barGrad.addColorStop(0.6, "#eef4f7");
+    barGrad.addColorStop(1, "#a2b5bf");
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(GOAL.left - pw / 2, GOAL.top - ch / 2, GOAL.width + pw, ch);
+  }
+
+  function drawAimPreviewAndReticle() {
+    if (state.phase !== "aim" && state.phase !== "charge") return;
+
+    // Dotted trajectory hint from ball to reticle
+    ctx.save();
+    ctx.strokeStyle =
+      state.phase === "charge"
+        ? "rgba(255, 207, 77, 0.52)"
+        : "rgba(56, 232, 158, 0.36)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 9]);
+    ctx.beginPath();
+    ctx.moveTo(BALL.startX, BALL.startY - 18);
+    ctx.quadraticCurveTo(
+      (BALL.startX + state.aimX) / 2,
+      Math.min(BALL.startY, state.aimY) - 65,
+      state.aimX,
+      state.aimY
+    );
+    ctx.stroke();
+    ctx.restore();
+
+    // Crosshair reticle
+    const rx = state.aimX;
+    const ry = state.aimY;
+    const r = state.phase === "charge" ? 20 - state.power * 6 : 19;
+    const inSweetSpot = state.power >= 0.55 && state.power <= 0.85;
+    const reticleColor =
+      state.phase === "charge"
+        ? inSweetSpot
+          ? "#38e89e"
+          : state.power > 0.88
+            ? "#ff5b6e"
+            : "#ffcf4d"
+        : "#38e89e";
+
+    ctx.save();
+    ctx.strokeStyle = reticleColor;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(rx, ry, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cross ticks
+    const tick = 8;
+    ctx.beginPath();
+    ctx.moveTo(rx - r - tick, ry);
+    ctx.lineTo(rx - r + 4, ry);
+    ctx.moveTo(rx + r - 4, ry);
+    ctx.lineTo(rx + r + tick, ry);
+    ctx.moveTo(rx, ry - r - tick);
+    ctx.lineTo(rx, ry - r + 4);
+    ctx.moveTo(rx, ry + r - 4);
+    ctx.lineTo(rx, ry + r + tick);
+    ctx.stroke();
+
+    ctx.fillStyle = reticleColor;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Power gauge next to the ball when charging
+    if (state.phase === "charge") {
+      const gx = BALL.startX + 58;
+      const gy = BALL.startY - 78;
+      const gw = 18;
+      const gh = 112;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 18, 26, 0.78)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.lineWidth = 2;
+      roundRect(ctx, gx, gy, gw, gh, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      // Sweet-spot band (0.55 - 0.85)
+      const sweetBottom = gy + gh * (1 - 0.55);
+      const sweetTop = gy + gh * (1 - 0.85);
+      ctx.fillStyle = "rgba(56, 232, 158, 0.25)";
+      ctx.fillRect(gx + 2, sweetTop, gw - 4, sweetBottom - sweetTop);
+
+      // Filled power level
+      const fillH = Math.max(4, (gh - 4) * state.power);
+      const pGrad = ctx.createLinearGradient(0, gy + gh, 0, gy);
+      pGrad.addColorStop(0, "#ffcf4d");
+      pGrad.addColorStop(0.65, "#38e89e");
+      pGrad.addColorStop(1, "#ff5b6e");
+      ctx.fillStyle = pGrad;
+      roundRect(ctx, gx + 3, gy + gh - 2 - fillH, gw - 6, fillH, 6);
+      ctx.fill();
+
+      ctx.font = "800 10px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#f3f7fa";
+      ctx.textAlign = "center";
+      ctx.fillText("PWR", gx + gw / 2, gy - 10);
+      ctx.restore();
+    }
+  }
+
+  function drawBallTrail() {
+    for (const pt of state.trail) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${pt.alpha * 0.28})`;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.r * 0.86, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawSoccerBall() {
+    const b = state.ball;
+
+    // Ground shadow
+    const shadowScale = b.radius / BALL.startRadius;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
+    ctx.beginPath();
+    ctx.ellipse(
+      b.x,
+      b.active ? b.shadowY : BALL.startY + 23,
+      b.radius * 0.92,
+      Math.max(3, 9 * shadowScale),
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+
+    // Ball body sphere shading
+    ctx.save();
+    ctx.translate(b.x, b.y);
+
+    const sphere = ctx.createRadialGradient(-b.radius * 0.3, -b.radius * 0.35, b.radius * 0.12, 0, 0, b.radius);
+    sphere.addColorStop(0, "#ffffff");
+    sphere.addColorStop(0.7, "#e4ecf0");
+    sphere.addColorStop(1, "#9aaab5");
+    ctx.fillStyle = sphere;
+    ctx.beginPath();
+    ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating pentagon panels clipped inside ball
+    ctx.beginPath();
+    ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    const rot = b.active ? b.t * b.spin * Math.PI : state.elapsed * 0.25;
+    ctx.rotate(rot);
+    ctx.fillStyle = "#16212b";
+
+    const drawPatch = (px, py, pr) => {
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const ang = (i * Math.PI * 2) / 5 - Math.PI / 2;
+        const x = px + Math.cos(ang) * pr;
+        const y = py + Math.sin(ang) * pr;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    drawPatch(0, 0, b.radius * 0.32);
+    for (let i = 0; i < 5; i++) {
+      const ang = (i * Math.PI * 2) / 5;
+      drawPatch(Math.cos(ang) * b.radius * 0.85, Math.sin(ang) * b.radius * 0.85, b.radius * 0.28);
+    }
+
+    ctx.restore();
+
+    // Crisp rim outline
+    ctx.strokeStyle = "rgba(18, 28, 36, 0.5)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  function drawParticlesAndPopups() {
+    for (const p of state.particles) {
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const pop of state.popups) {
+      const alpha = Math.min(1, (pop.life / pop.maxLife) * 1.6);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = `900 ${Math.round(24 * pop.scale)}px 'Segoe UI', system-ui, sans-serif`;
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "rgba(8, 16, 24, 0.82)";
+      ctx.strokeText(pop.text, pop.x, pop.y);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+      ctx.restore();
+    }
+  }
+
+  function roundRect(context, x, y, w, h, r) {
+    context.beginPath();
+    context.moveTo(x + r, y);
+    context.lineTo(x + w - r, y);
+    context.quadraticCurveTo(x + w, y, x + w, y + r);
+    context.lineTo(x + w, y + h - r);
+    context.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    context.lineTo(x + r, y + h);
+    context.quadraticCurveTo(x, y + h, x, y + h - r);
+    context.lineTo(x, y + r);
+    context.quadraticCurveTo(x, y, x + r, y);
+    context.closePath();
+  }
+
+  function render() {
+    ctx.save();
+    if (state.shakeTime > 0) {
+      const sx = (Math.random() - 0.5) * 2 * state.shakeStrength;
+      const sy = (Math.random() - 0.5) * 2 * state.shakeStrength;
+      ctx.translate(sx, sy);
+    }
+
+    drawSkyAndStadium();
+    drawPitch();
+    drawGoalBackAndNet();
+    drawTargets();
+    drawGoalFrame();
+    drawAimPreviewAndReticle();
+    drawBallTrail();
+    drawSoccerBall();
+    drawParticlesAndPopups();
+
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main Loop
+  // ---------------------------------------------------------------------------
+  let lastTime = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // Initial setup so the live pitch renders nicely behind the Start overlay
+  loadRound(0);
+  updateHUD();
+  requestAnimationFrame(frame);
+})();

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Target Soccer — Phase 1</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <main class="stage-wrapper" id="stageWrapper">
+      <canvas id="gameCanvas" width="1280" height="720" aria-label="Target Soccer Game Canvas"></canvas>
+
+      <!-- Top HUD -->
+      <header class="hud" id="hud" aria-live="polite">
+        <div class="hud-group">
+          <div class="hud-card">
+            <span class="hud-label">ROUND</span>
+            <span class="hud-value" id="hudRound">1</span>
+          </div>
+          <div class="hud-card">
+            <span class="hud-label">SCORE</span>
+            <span class="hud-value accent" id="hudScore">0</span>
+          </div>
+          <div class="hud-card">
+            <span class="hud-label">BEST</span>
+            <span class="hud-value" id="hudBest">0</span>
+          </div>
+          <div class="hud-card streak-card" id="streakCard">
+            <span class="hud-label">STREAK</span>
+            <span class="hud-value gold" id="hudStreak">x1</span>
+          </div>
+        </div>
+
+        <div class="hud-group hud-right">
+          <div class="hud-card balls-card" aria-label="Shots remaining">
+            <span class="hud-label">SHOTS</span>
+            <div class="balls-row" id="hudBalls"></div>
+          </div>
+          <div class="hud-actions">
+            <button class="icon-btn" id="btnMute" type="button" title="Toggle Sound" aria-label="Toggle Sound">
+              <span id="muteIcon">🔊</span>
+            </button>
+            <button class="icon-btn" id="btnRestart" type="button" title="Restart Game (R)" aria-label="Restart Game">
+              <span>↻</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Round Progress Pill -->
+      <div class="round-objective" id="roundObjective">
+        <span id="objectiveText">Round 1: Hit the targets!</span>
+      </div>
+
+      <!-- Bottom Control Hint -->
+      <div class="controls-hint" id="controlsHint">
+        <span><strong>Move</strong> to aim</span>
+        <span class="dot">•</span>
+        <span><strong>Hold Click / Space</strong> for power</span>
+        <span class="dot">•</span>
+        <span><strong>Release</strong> to shoot</span>
+      </div>
+
+      <!-- Round Banner -->
+      <div class="round-banner" id="roundBanner" hidden>
+        <div class="round-banner-sub" id="bannerSub">ROUND CLEAR</div>
+        <div class="round-banner-title" id="bannerTitle">Round 2</div>
+      </div>
+
+      <!-- Start Overlay -->
+      <section class="overlay" id="startOverlay">
+        <div class="overlay-card">
+          <div class="badge">PHASE 1</div>
+          <h1 class="game-title">TARGET<br /><span>SOCCER</span></h1>
+          <p class="game-subtitle">Line up the reticle, charge your shot in the sweet spot, and smash every target.</p>
+          <div class="tips-grid">
+            <div class="tip-item">
+              <span class="tip-icon">🎯</span>
+              <span>Aim with mouse, touch, or arrow keys</span>
+            </div>
+            <div class="tip-item">
+              <span class="tip-icon">⚡</span>
+              <span>Hold click or Space to charge power</span>
+            </div>
+            <div class="tip-item">
+              <span class="tip-icon">🔥</span>
+              <span>Build streaks for bonus multipliers</span>
+            </div>
+          </div>
+          <button class="primary-btn" id="btnStart" type="button">KICK OFF</button>
+        </div>
+      </section>
+
+      <!-- Game Over Overlay -->
+      <section class="overlay" id="gameOverOverlay" hidden>
+        <div class="overlay-card">
+          <div class="badge" id="endBadge">FULL TIME</div>
+          <h2 class="end-title" id="endTitle">Final Whistle!</h2>
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span class="stat-label">SCORE</span>
+              <span class="stat-value accent" id="statScore">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">BEST</span>
+              <span class="stat-value gold" id="statBest">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">ACCURACY</span>
+              <span class="stat-value" id="statAccuracy">0%</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">BULLSEYES</span>
+              <span class="stat-value" id="statBullseyes">0</span>
+            </div>
+          </div>
+          <button class="primary-btn" id="btnPlayAgain" type="button">PLAY AGAIN</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
