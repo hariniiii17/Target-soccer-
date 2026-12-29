@@ -380,12 +380,14 @@
     shakeTime: 0,
     shakeStrength: 0,
 
-    // Aiming & Power
+    // Aiming, Direction, Curve & Power
     aimX: GOAL.centerX,
     aimY: GOAL.top + GOAL.height * 0.44,
     power: 0,
     powerDir: 1,
     powerOscillating: false,
+    curve: 0, // -1 (bend left) .. 0 (straight) .. +1 (bend right)
+    lastKick: null,
 
     // Active input mode & keyboard flags
     inputMode: "mouse", // mouse | keyboard | touch
@@ -399,6 +401,8 @@
       KeyD: false,
       KeyW: false,
       KeyS: false,
+      KeyQ: false,
+      KeyE: false,
       ShiftLeft: false,
       ShiftRight: false,
     },
@@ -438,6 +442,7 @@
       targetX: GOAL.centerX,
       targetY: GOAL.top + 100,
       arcHeight: 45,
+      curveOffset: 0,
       power: 0.7,
       outcome: null, // null | goal | post | miss
       resolved: false,
@@ -731,11 +736,29 @@
     state.ball.duration = 0.78 - p * 0.34;
     state.ball.targetX = state.aimX + offsetX;
     state.ball.targetY = state.aimY + offsetY;
-    state.ball.arcHeight = 62 - p * 34;
+    state.ball.arcHeight = 68 - p * 38;
+    state.ball.curveOffset = state.curve * (105 + p * 50);
     state.ball.resolved = false;
     state.ball.outcome = null;
-    state.ball.spin = ((state.ball.targetX - BALL.startX) / 360) * (10 + p * 8);
+    state.ball.spin = ((state.ball.targetX - BALL.startX) / 360) * (10 + p * 8) + state.curve * 18;
     state.trail.length = 0;
+
+    // Record directional kick telemetry
+    const dx = state.ball.targetX - BALL.startX;
+    const dy = BALL.startY - state.ball.targetY;
+    const angleDeg = Math.round((Math.atan2(dx, Math.max(1, dy)) * 180) / Math.PI);
+    const powerPct = Math.round(p * 100);
+    const speedKmh = Math.round(52 + p * 74);
+    state.lastKick = {
+      angleDeg,
+      powerPct,
+      curve: Number(state.curve.toFixed(2)),
+      speedKmh,
+    };
+
+    const kickTag = Math.abs(state.curve) > 0.25 ? " • CURL" : p >= 0.55 && p <= 0.85 ? " • SWEET!" : "";
+    const kickColor = p >= 0.55 && p <= 0.85 ? "#38e89e" : p > 0.88 ? "#ff5b6e" : "#ffcf4d";
+    spawnPopup(BALL.startX, BALL.startY - 76, `${speedKmh} km/h${kickTag}`, kickColor, 0.82);
 
     state.phase = "flight";
     state.player.pose = "kick";
@@ -744,10 +767,26 @@
     sfx.playKick(p);
   }
 
+  function setCurve(val) {
+    state.curve = Math.max(-1, Math.min(1, val));
+  }
+
   // Suppress right-click menu on the pitch so right-click can cancel a shot
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
   });
+
+  // Mouse wheel adjusts kick curl / swerve left or right
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (loop.paused || (state.phase !== "aim" && state.phase !== "charge")) return;
+      e.preventDefault();
+      const step = e.deltaY > 0 ? 0.14 : -0.14;
+      setCurve(state.curve + step);
+    },
+    { passive: false }
+  );
 
   canvas.addEventListener("pointermove", (e) => {
     if (loop.paused) return;
@@ -838,6 +877,10 @@
 
     if (e.code === "KeyM" && !e.repeat) {
       handleMuteToggle();
+    }
+
+    if (e.code === "KeyC" && !e.repeat && (state.phase === "aim" || state.phase === "charge")) {
+      setCurve(0);
     }
   });
 
@@ -1048,6 +1091,11 @@
         const len = Math.hypot(dx, dy);
         clampAim(state.aimX + (dx / len) * aimSpeed * dt, state.aimY + (dy / len) * aimSpeed * dt);
       }
+
+      // Keyboard curve / swerve adjustment (Q = curl left, E = curl right)
+      const curveSpeed = fineAim ? 0.85 : 1.75;
+      if (state.keys.KeyQ) setCurve(state.curve - curveSpeed * dt);
+      if (state.keys.KeyE) setCurve(state.curve + curveSpeed * dt);
     }
 
     // Power bar oscillation while holding click/Space
@@ -1123,8 +1171,9 @@
         const groundY = BALL.startY + (GOAL.bottom - BALL.startY) * s;
         const targetLift = (GOAL.bottom - b.targetY) * s;
         const arc = 4 * b.t * (1 - b.t) * b.arcHeight;
+        const lateralCurve = 4 * b.t * (1 - b.t) * b.curveOffset;
 
-        b.x = groundX;
+        b.x = groundX + lateralCurve;
         b.y = groundY - targetLift - arc;
         b.shadowY = groundY + 4;
         b.radius = BALL.startRadius + (BALL.goalRadius - BALL.startRadius) * s;
@@ -1745,38 +1794,93 @@
   function drawAimPreviewAndReticle() {
     if (state.phase !== "aim" && state.phase !== "charge") return;
 
-    // Dotted trajectory hint from ball to reticle
+    const isCharging = state.phase === "charge";
+    const activePower = isCharging ? state.power : 0.68;
+    const inSweetSpot = state.power >= 0.55 && state.power <= 0.85;
+    const zoneColor = isCharging
+      ? inSweetSpot
+        ? "#38e89e"
+        : state.power > 0.88
+          ? "#ff5b6e"
+          : "#ffcf4d"
+      : "#38e89e";
+
+    // Preview trajectory curve (bends visibly with state.curve & power)
+    const previewCurveOffset = state.curve * (105 + activePower * 50);
+    const previewArc = 68 - activePower * 38;
+    const previewYOffset = isCharging
+      ? state.power < 0.50
+        ? ((0.50 - state.power) / 0.35) * 48
+        : state.power > 0.88
+          ? -((state.power - 0.88) / 0.12) * 26
+          : 0
+      : 0;
+    const endX = state.aimX;
+    const endY = state.aimY + previewYOffset;
+
     ctx.save();
-    ctx.strokeStyle =
-      state.phase === "charge"
-        ? "rgba(255, 207, 77, 0.52)"
-        : "rgba(56, 232, 158, 0.36)";
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = isCharging ? "rgba(255, 207, 77, 0.58)" : "rgba(56, 232, 158, 0.38)";
+    ctx.lineWidth = isCharging ? 3 : 2.5;
     ctx.setLineDash([7, 9]);
     ctx.beginPath();
-    ctx.moveTo(BALL.startX, BALL.startY - 18);
-    ctx.quadraticCurveTo(
-      (BALL.startX + state.aimX) / 2,
-      Math.min(BALL.startY, state.aimY) - 65,
-      state.aimX,
-      state.aimY
-    );
+    const steps = 22;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const z0 = 1.0;
+      const z1 = 2.6;
+      const z = z0 + (z1 - z0) * t;
+      const s = (1 / z0 - 1 / z) / (1 / z0 - 1 / z1);
+      const px = BALL.startX + (endX - BALL.startX) * s + 4 * t * (1 - t) * previewCurveOffset;
+      const py =
+        BALL.startY +
+        (GOAL.bottom - BALL.startY) * s -
+        (GOAL.bottom - endY) * s -
+        4 * t * (1 - t) * previewArc;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
     ctx.stroke();
+    ctx.restore();
+
+    // Directional kick launch arrow anchored at the ball (scales with power)
+    const launchDx = endX - BALL.startX + previewCurveOffset * 0.65;
+    const launchDy = endY - BALL.startY;
+    const launchLen = Math.hypot(launchDx, launchDy) || 1;
+    const dirX = launchDx / launchLen;
+    const dirY = launchDy / launchLen;
+    const arrowLen = isCharging ? 46 + state.power * 78 : 58;
+    const ax0 = BALL.startX + dirX * (BALL.startRadius + 4);
+    const ay0 = BALL.startY + dirY * (BALL.startRadius + 4);
+    const ax1 = BALL.startX + dirX * (BALL.startRadius + arrowLen);
+    const ay1 = BALL.startY + dirY * (BALL.startRadius + arrowLen);
+
+    ctx.save();
+    ctx.strokeStyle = zoneColor;
+    ctx.fillStyle = zoneColor;
+    ctx.lineWidth = isCharging ? 4.5 : 3.5;
+    ctx.lineCap = "round";
+    ctx.globalAlpha = isCharging ? 0.92 : 0.68;
+    ctx.beginPath();
+    ctx.moveTo(ax0, ay0);
+    ctx.lineTo(ax1, ay1);
+    ctx.stroke();
+
+    // Arrowhead
+    const angle = Math.atan2(dirY, dirX);
+    const headLen = isCharging ? 13 : 10;
+    ctx.beginPath();
+    ctx.moveTo(ax1, ay1);
+    ctx.lineTo(ax1 - Math.cos(angle - 0.5) * headLen, ay1 - Math.sin(angle - 0.5) * headLen);
+    ctx.lineTo(ax1 - Math.cos(angle + 0.5) * headLen, ay1 - Math.sin(angle + 0.5) * headLen);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
 
     // Crosshair reticle
     const rx = state.aimX;
     const ry = state.aimY;
-    const r = state.phase === "charge" ? 20 - state.power * 6 : 19;
-    const inSweetSpot = state.power >= 0.55 && state.power <= 0.85;
-    const reticleColor =
-      state.phase === "charge"
-        ? inSweetSpot
-          ? "#38e89e"
-          : state.power > 0.88
-            ? "#ff5b6e"
-            : "#ffcf4d"
-        : "#38e89e";
+    const r = isCharging ? 20 - state.power * 6 : 19;
+    const reticleColor = zoneColor;
 
     ctx.save();
     ctx.strokeStyle = reticleColor;
@@ -1804,16 +1908,59 @@
     ctx.fill();
     ctx.restore();
 
-    // Power gauge next to the ball when charging
-    if (state.phase === "charge") {
+    // Compact Curve Indicator Bar positioned clear of the ball & bottom controls hint
+    if (isCharging || Math.abs(state.curve) > 0.03) {
+      const cw = 88;
+      const ch = 10;
+      const cx = BALL.startX + 46;
+      const cy = BALL.startY + 4;
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 18, 26, 0.82)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+      ctx.lineWidth = 1.5;
+      roundRect(ctx, cx, cy, cw, ch, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Center straight tick
+      const midX = cx + cw / 2;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+      ctx.fillRect(midX - 1, cy + 1, 2, ch - 2);
+
+      // Active curve fill from center
+      const half = cw / 2 - 2;
+      const fillW = Math.abs(state.curve) * half;
+      if (fillW > 1) {
+        ctx.fillStyle = "#5ad4ff";
+        if (state.curve < 0) {
+          roundRect(ctx, midX - fillW, cy + 2, fillW, ch - 4, 3);
+        } else {
+          roundRect(ctx, midX, cy + 2, fillW, ch - 4, 3);
+        }
+        ctx.fill();
+      }
+
+      ctx.font = "800 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(243, 247, 250, 0.9)";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        Math.abs(state.curve) < 0.03 ? "STRAIGHT" : state.curve < 0 ? "CURL L" : "CURL R",
+        midX,
+        cy + ch + 11
+      );
+      ctx.restore();
+    }
+
+    // Power gauge next to the ball when charging (sits cleanly above the curve bar)
+    if (isCharging) {
       const gx = BALL.startX + 58;
-      const gy = BALL.startY - 78;
-      const gw = 18;
-      const gh = 112;
+      const gy = BALL.startY - 118;
+      const gw = 20;
+      const gh = 104;
 
       ctx.save();
-      ctx.fillStyle = "rgba(8, 18, 26, 0.78)";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.fillStyle = "rgba(8, 18, 26, 0.84)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
       ctx.lineWidth = 2;
       roundRect(ctx, gx, gy, gw, gh, 9);
       ctx.fill();
@@ -1822,7 +1969,7 @@
       // Sweet-spot band (0.55 - 0.85)
       const sweetBottom = gy + gh * (1 - 0.55);
       const sweetTop = gy + gh * (1 - 0.85);
-      ctx.fillStyle = "rgba(56, 232, 158, 0.25)";
+      ctx.fillStyle = "rgba(56, 232, 158, 0.28)";
       ctx.fillRect(gx + 2, sweetTop, gw - 4, sweetBottom - sweetTop);
 
       // Filled power level
@@ -1835,10 +1982,20 @@
       roundRect(ctx, gx + 3, gy + gh - 2 - fillH, gw - 6, fillH, 6);
       ctx.fill();
 
+      // Zone side label & live percentage
       ctx.font = "800 10px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = "#f3f7fa";
+      ctx.fillStyle = zoneColor;
       ctx.textAlign = "center";
-      ctx.fillText("PWR", gx + gw / 2, gy - 10);
+      ctx.fillText(`${Math.round(state.power * 100)}%`, gx + gw / 2, gy - 10);
+
+      ctx.textAlign = "left";
+      ctx.font = "800 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "rgba(255, 91, 110, 0.9)";
+      ctx.fillText("MAX", gx + gw + 6, gy + 8);
+      ctx.fillStyle = "rgba(56, 232, 158, 0.95)";
+      ctx.fillText("SWEET", gx + gw + 6, (sweetTop + sweetBottom) / 2 + 3);
+      ctx.fillStyle = "rgba(255, 207, 77, 0.9)";
+      ctx.fillText("LOW", gx + gw + 6, gy + gh - 6);
       ctx.restore();
     }
   }
@@ -2375,6 +2532,14 @@
       aimY: Math.round(state.aimY),
       keys: { ...state.keys },
     }),
+    getKickState: () => ({
+      power: Number(state.power.toFixed(2)),
+      curve: Number(state.curve.toFixed(2)),
+      aimX: Math.round(state.aimX),
+      aimY: Math.round(state.aimY),
+      lastKick: state.lastKick ? { ...state.lastKick } : null,
+    }),
+    setCurve,
     cancelCharge,
     resizeCanvas,
     startLoop,
