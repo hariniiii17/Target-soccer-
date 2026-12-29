@@ -98,6 +98,18 @@
 
   const BEST_SCORE_KEY = "target_soccer_phase1_best";
 
+  // Easy Tutorial Level (large, slowly moving targets + generous shots & time)
+  const TUTORIAL_LEVEL = {
+    label: "Tutorial: Easy Practice",
+    shots: 8,
+    timeLimit: 60,
+    targets: [
+      { rx: 0.22, ry: 0.38, radius: 50, pattern: "static", bonus: 1 },
+      { rx: 0.56, ry: 0.34, radius: 48, pattern: "horizontal", speedX: 0.52, ampX: 110, phase: 0, bonus: 1 },
+      { rx: 0.80, ry: 0.54, radius: 48, pattern: "vertical", speedY: 0.50, ampY: 42, phase: 0.8, bonus: 1 },
+    ],
+  };
+
   // Round definitions (8 distinct movement patterns across 5 escalating rounds)
   const ROUNDS = [
     {
@@ -230,6 +242,7 @@
   const bannerTitle = document.getElementById("bannerTitle");
 
   const btnStart = document.getElementById("btnStart");
+  const btnTutorial = document.getElementById("btnTutorial");
   const btnPlayAgain = document.getElementById("btnPlayAgain");
   const btnMute = document.getElementById("btnMute");
   const muteIcon = document.getElementById("muteIcon");
@@ -400,6 +413,7 @@
   // ---------------------------------------------------------------------------
   const state = {
     phase: "menu", // menu | aim | charge | flight | roundTransition | gameover
+    tutorialMode: false,
     roundIndex: 0,
     score: 0,
     roundScore: 0,
@@ -529,7 +543,54 @@
   // ---------------------------------------------------------------------------
   // Round & Entity Setup
   // ---------------------------------------------------------------------------
+  function getActiveLevelDef() {
+    if (state.tutorialMode) return TUTORIAL_LEVEL;
+    return ROUNDS[state.roundIndex % ROUNDS.length];
+  }
+
+  function loadTutorialLevel() {
+    state.tutorialMode = true;
+    state.roundIndex = 0;
+    state.roundScore = 0;
+    state.shotsLeft = TUTORIAL_LEVEL.shots;
+    state.roundTimeLimit = TUTORIAL_LEVEL.timeLimit;
+    state.timeLeft = TUTORIAL_LEVEL.timeLimit;
+    state.lastTickSecond = TUTORIAL_LEVEL.timeLimit;
+
+    state.targets = TUTORIAL_LEVEL.targets.map((t, i) => {
+      const baseX = GOAL.left + GOAL.width * t.rx;
+      const baseY = GOAL.top + GOAL.height * t.ry;
+      return {
+        id: i,
+        baseX,
+        baseY,
+        x: baseX,
+        y: baseY,
+        prevX: baseX,
+        prevY: baseY,
+        radius: t.radius,
+        pattern: t.pattern,
+        speedX: t.speedX || 0,
+        ampX: t.ampX || 0,
+        speedY: t.speedY || 0,
+        ampY: t.ampY || 0,
+        maxAngle: t.maxAngle || 0.85,
+        phase: t.phase || 0,
+        bonus: t.bonus || 1,
+        isBonus: false,
+        alive: true,
+        hitAnim: 0,
+        shatterTimer: 0,
+      };
+    });
+
+    updateObjectiveText();
+    resetBall();
+    updateHUD();
+  }
+
   function loadRound(index) {
+    state.tutorialMode = false;
     state.roundIndex = index;
     const def = ROUNDS[index % ROUNDS.length];
     const loopCount = Math.floor(index / ROUNDS.length);
@@ -574,6 +635,20 @@
   }
 
   function updateObjectiveText() {
+    if (state.tutorialMode) {
+      const hitsDone = state.targets.filter((t) => !t.alive).length;
+      if (hitsDone === 0) {
+        objectiveText.textContent = "Tutorial Step 1/3: Aim at a target & hold Click / Space";
+      } else if (hitsDone === 1) {
+        objectiveText.textContent = "Tutorial Step 2/3: Lead the slow moving target!";
+      } else if (hitsDone === 2) {
+        objectiveText.textContent = "Tutorial Step 3/3: Hit the last target (try Q/E to curl)";
+      } else {
+        objectiveText.textContent = "Tutorial Complete! Entering Round 1...";
+      }
+      return;
+    }
+
     const def = ROUNDS[state.roundIndex % ROUNDS.length];
     const loopCount = Math.floor(state.roundIndex / ROUNDS.length);
     const aliveCount = state.targets.filter((t) => t.alive).length;
@@ -666,6 +741,37 @@
     state.player.pose = "idle";
     state.player.kickTimer = 0;
     state.player.windup = 0;
+  }
+
+  function startTutorial() {
+    sfx.unlock();
+    sfx.playWhistle();
+    loop.paused = false;
+
+    state.score = 0;
+    state.roundScore = 0;
+    state.displayScore = 0;
+    state.scoreHistory = [];
+    state.streak = 0;
+    state.totalShots = 0;
+    state.hits = 0;
+    state.bullseyes = 0;
+    state.particles.length = 0;
+    state.shockwaves.length = 0;
+    state.popups.length = 0;
+    state.hitstopTimer = 0;
+    state.lastCollision = null;
+    state.curve = 0;
+    state.aimX = GOAL.left + GOAL.width * 0.22;
+    state.aimY = GOAL.top + GOAL.height * 0.38;
+
+    startOverlay.hidden = true;
+    gameOverOverlay.hidden = true;
+    roundBanner.hidden = true;
+
+    loadTutorialLevel();
+    state.phase = "aim";
+    updateHUD();
   }
 
   function startNewGame() {
@@ -798,7 +904,7 @@
   }
 
   function updateHUD() {
-    hudRound.textContent = String(state.roundIndex + 1);
+    hudRound.textContent = state.tutorialMode ? "TUT" : String(state.roundIndex + 1);
     hudScore.textContent = String(Math.round(state.displayScore));
     if (hudCurrentScore) hudCurrentScore.textContent = String(state.roundScore);
     hudBest.textContent = String(state.bestScore);
@@ -808,7 +914,7 @@
     hudStreak.textContent = `x${multiplier}`;
     streakCard.classList.toggle("hot", multiplier >= 2);
 
-    const def = ROUNDS[state.roundIndex % ROUNDS.length];
+    const def = getActiveLevelDef();
     const maxBalls = def.shots;
     hudBalls.innerHTML = "";
     for (let i = 0; i < maxBalls; i++) {
@@ -1114,6 +1220,7 @@
   });
 
   btnStart.addEventListener("click", startNewGame);
+  if (btnTutorial) btnTutorial.addEventListener("click", startTutorial);
   btnPlayAgain.addEventListener("click", startNewGame);
   btnRestart.addEventListener("click", startNewGame);
   btnMute.addEventListener("click", handleMuteToggle);
@@ -1333,6 +1440,19 @@
     const aliveCount = state.targets.filter((t) => t.alive).length;
 
     if (aliveCount === 0) {
+      if (state.tutorialMode) {
+        const tutBonus = 150;
+        addPoints(tutBonus, { reason: "tutorialClear" });
+        spawnPopup(GOAL.centerX, GOAL.top + 86, `TUTORIAL BONUS +${tutBonus}`, "#69dcff", 1.2);
+        state.phase = "roundTransition";
+        state.transitionTimer = 1.9;
+        state.player.pose = "celebrate";
+        showRoundBanner("TUTORIAL COMPLETE!", "Round 1");
+        sfx.playTargetHit(true);
+        updateHUD();
+        return;
+      }
+
       // Bonus points for unused balls & remaining countdown seconds!
       const ballBonus = state.shotsLeft * 75;
       const timeBonus = Math.ceil(Math.max(0, state.timeLeft)) * 10;
@@ -1549,7 +1669,11 @@
       state.transitionTimer -= dt;
       if (state.transitionTimer <= 0) {
         hideRoundBanner();
-        loadRound(state.roundIndex + 1);
+        if (state.tutorialMode) {
+          loadRound(0);
+        } else {
+          loadRound(state.roundIndex + 1);
+        }
         state.phase = "aim";
       }
     }
@@ -2254,6 +2378,30 @@
         ctx.arc(target.x, target.y, r + 7, state.elapsed * 2.5, state.elapsed * 2.5 + Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+      }
+
+      // Friendly "AIM HERE" coaching ring on the first living target in Tutorial mode
+      if (state.tutorialMode && state.phase === "aim") {
+        const firstAlive = state.targets.find((t) => t.alive);
+        if (firstAlive && firstAlive.id === target.id) {
+          const cuePulse = 1 + Math.sin(state.elapsed * 5) * 0.14;
+          ctx.save();
+          ctx.strokeStyle = "rgba(105, 220, 255, 0.85)";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(target.x, target.y, r + 10 * cuePulse, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.font = "900 10px 'Segoe UI', system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          ctx.fillStyle = "#69dcff";
+          ctx.strokeStyle = "rgba(8, 16, 24, 0.85)";
+          ctx.lineWidth = 3;
+          ctx.strokeText("AIM HERE", target.x, target.y - r - 12);
+          ctx.fillText("AIM HERE", target.x, target.y - r - 12);
+          ctx.restore();
+        }
       }
 
       // Small "x1.5" bonus tag above golden targets
@@ -3053,6 +3201,8 @@
     }),
     isInsideField,
     isInsideGoal,
+    isTutorialMode: () => state.tutorialMode,
+    startTutorial,
     getPlayerState: () => ({ ...state.player }),
     getBallState: () => ({ ...state.ball }),
     getInputState: () => ({
