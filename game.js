@@ -38,6 +38,54 @@
     maxAimY: GOAL.bottom + 30,
   };
 
+  const FIELD = {
+    horizonY: 262,
+    goalLineY: GOAL.bottom,
+    bottomY: HEIGHT,
+    // Outer touchline corners (perspective trapezoid)
+    topLeftX: 96,
+    topRightX: 1184,
+    bottomLeftX: 12,
+    bottomRightX: 1268,
+    // 6-yard goal area
+    goalArea: {
+      topLeftX: 225,
+      topRightX: 1055,
+      bottomLeftX: 165,
+      bottomRightX: 1115,
+      bottomY: 516,
+    },
+    // 18-yard penalty area
+    penaltyArea: {
+      topLeftX: 150,
+      topRightX: 1130,
+      bottomLeftX: 68,
+      bottomRightX: 1212,
+      bottomY: 678,
+    },
+    penaltySpotY: 659,
+    cornerArcRx: 26,
+    cornerArcRy: 9,
+  };
+
+  function getTouchlineXAtY(y) {
+    const t = Math.max(0, Math.min(1, (y - FIELD.goalLineY) / (FIELD.bottomY - FIELD.goalLineY)));
+    return {
+      left: FIELD.topLeftX + (FIELD.bottomLeftX - FIELD.topLeftX) * t,
+      right: FIELD.topRightX + (FIELD.bottomRightX - FIELD.topRightX) * t,
+    };
+  }
+
+  function isInsideField(x, y) {
+    if (y < FIELD.goalLineY || y > FIELD.bottomY) return false;
+    const edges = getTouchlineXAtY(y);
+    return x >= edges.left && x <= edges.right;
+  }
+
+  function isInsideGoal(x, y) {
+    return x > GOAL.left + 4 && x < GOAL.right - 4 && y > GOAL.top + 4 && y < GOAL.bottom + 8;
+  }
+
   const BEST_SCORE_KEY = "target_soccer_phase1_best";
 
   // Round definitions (Phase 1 progression)
@@ -1105,61 +1153,229 @@
     }
   }
 
+  function drawCornerFlag(x, y, side) {
+    // Flag pole shadow
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.28)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + side * 18, y + 6);
+    ctx.stroke();
+
+    // Pole
+    const topY = y - 42;
+    ctx.strokeStyle = "#f2f6f8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, topY);
+    ctx.stroke();
+
+    // Pole base ring
+    ctx.fillStyle = "#162630";
+    ctx.beginPath();
+    ctx.ellipse(x, y + 1, 5, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Animated pennant flag fluttering in stadium breeze
+    const wave = Math.sin(state.elapsed * 5.2 + side) * 4;
+    ctx.fillStyle = "#ff5b6e";
+    ctx.beginPath();
+    ctx.moveTo(x, topY + 2);
+    ctx.quadraticCurveTo(x + side * 12, topY + wave * 0.5, x + side * 22, topY + 8 + wave);
+    ctx.quadraticCurveTo(x + side * 11, topY + 14 + wave * 0.4, x, topY + 15);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bright tip highlight
+    ctx.fillStyle = "#ffcf4d";
+    ctx.beginPath();
+    ctx.arc(x, topY, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function strokeChalk(drawPath, width = 4, alpha = 0.84) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    // Subtle chalk bloom on turf
+    ctx.strokeStyle = `rgba(210, 255, 225, ${alpha * 0.22})`;
+    ctx.lineWidth = width + 4;
+    ctx.beginPath();
+    drawPath();
+    ctx.stroke();
+    // Crisp painted line core
+    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    drawPath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawPitch() {
-    // Grass stripes receding into horizon
-    const pitchTop = 262;
-    const baseGrass = ctx.createLinearGradient(0, pitchTop, 0, HEIGHT);
-    baseGrass.addColorStop(0, "#1d6b3c");
-    baseGrass.addColorStop(0.35, "#238045");
-    baseGrass.addColorStop(1, "#185e32");
-    ctx.fillStyle = baseGrass;
+    const pitchTop = FIELD.horizonY;
+    const glY = FIELD.goalLineY;
+    const ga = FIELD.goalArea;
+    const pa = FIELD.penaltyArea;
+
+    // 1. Outer turf surround / stadium run-off apron
+    const surroundGrad = ctx.createLinearGradient(0, pitchTop, 0, HEIGHT);
+    surroundGrad.addColorStop(0, "#124227");
+    surroundGrad.addColorStop(0.35, "#15502e");
+    surroundGrad.addColorStop(1, "#0f3d23");
+    ctx.fillStyle = surroundGrad;
     ctx.fillRect(0, pitchTop, WIDTH, HEIGHT - pitchTop);
 
+    // Subtle track border trim behind the goal line
+    ctx.fillStyle = "rgba(10, 28, 36, 0.26)";
+    ctx.fillRect(0, pitchTop, WIDTH, 14);
+
+    // 2. Playable field surface clipped inside the outer boundaries + goal apron
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(FIELD.topLeftX, glY);
+    ctx.lineTo(FIELD.topRightX, glY);
+    ctx.lineTo(FIELD.bottomRightX, FIELD.bottomY);
+    ctx.lineTo(FIELD.bottomLeftX, FIELD.bottomY);
+    ctx.closePath();
+
+    const grassGrad = ctx.createLinearGradient(0, glY, 0, HEIGHT);
+    grassGrad.addColorStop(0, "#1f7540");
+    grassGrad.addColorStop(0.42, "#25874a");
+    grassGrad.addColorStop(1, "#196636");
+    ctx.fillStyle = grassGrad;
+    ctx.fill();
+
+    // Clip mowing stripes inside playable pitch boundaries
+    ctx.clip();
+
     // Horizontal mowing stripes with perspective growth
-    const bands = [262, 278, 300, 329, 366, 415, 478, 558, 654, 720];
-    ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+    const bands = [glY, 468, 504, 548, 602, 666, HEIGHT];
+    ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
     for (let i = 0; i < bands.length - 1; i += 2) {
       ctx.fillRect(0, bands[i], WIDTH, bands[i + 1] - bands[i]);
     }
 
-    // Center pitch spotlight glow
-    const glow = ctx.createRadialGradient(WIDTH / 2, 470, 80, WIDTH / 2, 470, 620);
-    glow.addColorStop(0, "rgba(180, 255, 210, 0.12)");
-    glow.addColorStop(1, "rgba(0, 0, 0, 0.25)");
-    ctx.fillStyle = glow;
+    // Subtle vertical mowing sheen across the penalty box
+    ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+    for (let i = 0; i < 10; i += 2) {
+      const f0 = i / 10;
+      const f1 = (i + 1) / 10;
+      ctx.beginPath();
+      ctx.moveTo(FIELD.topLeftX + (FIELD.topRightX - FIELD.topLeftX) * f0, glY);
+      ctx.lineTo(FIELD.topLeftX + (FIELD.topRightX - FIELD.topLeftX) * f1, glY);
+      ctx.lineTo(FIELD.bottomLeftX + (FIELD.bottomRightX - FIELD.bottomLeftX) * f1, HEIGHT);
+      ctx.lineTo(FIELD.bottomLeftX + (FIELD.bottomRightX - FIELD.bottomLeftX) * f0, HEIGHT);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Subtle highlighted turf inside the 6-yard goal area
+    ctx.fillStyle = "rgba(180, 255, 210, 0.06)";
+    ctx.beginPath();
+    ctx.moveTo(ga.topLeftX, glY);
+    ctx.lineTo(ga.topRightX, glY);
+    ctx.lineTo(ga.bottomRightX, ga.bottomY);
+    ctx.lineTo(ga.bottomLeftX, ga.bottomY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle goal-mouth target zone glow right inside the posts
+    const mouthGlow = ctx.createLinearGradient(0, glY, 0, glY + 34);
+    mouthGlow.addColorStop(0, "rgba(56, 240, 164, 0.14)");
+    mouthGlow.addColorStop(1, "rgba(56, 240, 164, 0)");
+    ctx.fillStyle = mouthGlow;
+    ctx.fillRect(GOAL.left, glY, GOAL.width, 34);
+
+    ctx.restore();
+
+    // Lighter grass strip behind the goal line (between boards and goal line)
+    const backApronGrad = ctx.createLinearGradient(0, pitchTop, 0, glY);
+    backApronGrad.addColorStop(0, "#175632");
+    backApronGrad.addColorStop(1, "#1e6e3e");
+    ctx.fillStyle = backApronGrad;
+    ctx.fillRect(0, pitchTop, WIDTH, glY - pitchTop);
+
+    // Subtle mowing stripes behind goal line
+    const backBands = [262, 286, 314, 348, 390, glY];
+    ctx.fillStyle = "rgba(255, 255, 255, 0.032)";
+    for (let i = 0; i < backBands.length - 1; i += 2) {
+      ctx.fillRect(0, backBands[i], WIDTH, backBands[i + 1] - backBands[i]);
+    }
+
+    // Center stadium floodlight pool across pitch and goal area
+    const lightPool = ctx.createRadialGradient(WIDTH / 2, 468, 90, WIDTH / 2, 468, 640);
+    lightPool.addColorStop(0, "rgba(195, 255, 218, 0.12)");
+    lightPool.addColorStop(1, "rgba(0, 0, 0, 0.24)");
+    ctx.fillStyle = lightPool;
     ctx.fillRect(0, pitchTop, WIDTH, HEIGHT - pitchTop);
 
-    // Crisp white chalk lines (perspective)
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
-    ctx.lineWidth = 4;
+    // 3. Painted Pitch Boundaries & Goal Area Markings
+    // Outer touchlines (left & right sidelines)
+    strokeChalk(() => {
+      ctx.moveTo(FIELD.topLeftX, glY);
+      ctx.lineTo(FIELD.bottomLeftX, FIELD.bottomY);
+      ctx.moveTo(FIELD.topRightX, glY);
+      ctx.lineTo(FIELD.bottomRightX, FIELD.bottomY);
+    }, 4.5, 0.88);
 
-    // Goal line
-    ctx.beginPath();
-    ctx.moveTo(0, GOAL.bottom);
-    ctx.lineTo(WIDTH, GOAL.bottom);
-    ctx.stroke();
+    // Goal line (full touchline-to-touchline span)
+    strokeChalk(() => {
+      ctx.moveTo(FIELD.topLeftX, glY);
+      ctx.lineTo(FIELD.topRightX, glY);
+    }, 4.5, 0.9);
 
-    // 6-yard box
-    ctx.beginPath();
-    ctx.moveTo(210, GOAL.bottom);
-    ctx.lineTo(130, 520);
-    ctx.lineTo(1150, 520);
-    ctx.lineTo(1070, GOAL.bottom);
-    ctx.stroke();
+    // 18-yard penalty area boundary
+    strokeChalk(() => {
+      ctx.moveTo(pa.topLeftX, glY);
+      ctx.lineTo(pa.bottomLeftX, pa.bottomY);
+      ctx.lineTo(pa.bottomRightX, pa.bottomY);
+      ctx.lineTo(pa.topRightX, glY);
+    }, 3.6, 0.82);
 
-    // Penalty box outer edge
-    ctx.beginPath();
-    ctx.moveTo(95, GOAL.bottom);
-    ctx.lineTo(-40, 695);
-    ctx.moveTo(1185, GOAL.bottom);
-    ctx.lineTo(1320, 695);
-    ctx.stroke();
+    // 6-yard goal area boundary
+    strokeChalk(() => {
+      ctx.moveTo(ga.topLeftX, glY);
+      ctx.lineTo(ga.bottomLeftX, ga.bottomY);
+      ctx.lineTo(ga.bottomRightX, ga.bottomY);
+      ctx.lineTo(ga.topRightX, glY);
+    }, 3.6, 0.85);
 
-    // Penalty spot
-    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    // Penalty arc ("D") curving cleanly behind the penalty area edge
+    strokeChalk(() => {
+      ctx.ellipse(BALL.startX, pa.bottomY, 108, 22, 0, 0, Math.PI, false);
+    }, 3.2, 0.72);
+
+    // Left & right corner arcs
+    strokeChalk(() => {
+      ctx.ellipse(FIELD.topLeftX, glY, FIELD.cornerArcRx, FIELD.cornerArcRy, 0, 0, Math.PI * 0.5);
+    }, 3, 0.78);
+    strokeChalk(() => {
+      ctx.ellipse(FIELD.topRightX, glY, FIELD.cornerArcRx, FIELD.cornerArcRy, 0, Math.PI * 0.5, Math.PI);
+    }, 3, 0.78);
+
+    // Penalty spot (outer chalk halo + solid white center)
+    ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
     ctx.beginPath();
-    ctx.ellipse(BALL.startX, BALL.startY + 23, 18, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(BALL.startX, FIELD.penaltySpotY, 22, 7.5, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.beginPath();
+    ctx.ellipse(BALL.startX, FIELD.penaltySpotY, 16, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle ground crease highlight directly between the goalposts
+    ctx.strokeStyle = "rgba(56, 240, 164, 0.35)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(GOAL.left + 6, glY);
+    ctx.lineTo(GOAL.right - 6, glY);
+    ctx.stroke();
+
+    // 4. Corner flags at touchline / goal-line intersections
+    drawCornerFlag(FIELD.topLeftX, glY, 1);
+    drawCornerFlag(FIELD.topRightX, glY, -1);
   }
 
   function drawGoalBackAndNet() {
@@ -1708,6 +1924,25 @@
       frameCount: loop.frameCount,
       logicalSize: { width: WIDTH, height: HEIGHT },
     }),
+    getFieldBounds: () => ({
+      horizonY: FIELD.horizonY,
+      goalLineY: FIELD.goalLineY,
+      bottomY: FIELD.bottomY,
+      topLeftX: FIELD.topLeftX,
+      topRightX: FIELD.topRightX,
+      bottomLeftX: FIELD.bottomLeftX,
+      bottomRightX: FIELD.bottomRightX,
+      goalArea: { ...FIELD.goalArea },
+      penaltyArea: { ...FIELD.penaltyArea },
+      goal: {
+        left: GOAL.left,
+        right: GOAL.right,
+        top: GOAL.top,
+        bottom: GOAL.bottom,
+      },
+    }),
+    isInsideField,
+    isInsideGoal,
     resizeCanvas,
     startLoop,
     stopLoop,
