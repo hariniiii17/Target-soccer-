@@ -98,43 +98,52 @@
 
   const BEST_SCORE_KEY = "target_soccer_phase1_best";
 
-  // Round definitions (progressive moving target patterns inside the goal arena)
+  // Round definitions (8 distinct movement patterns across 5 escalating rounds)
   const ROUNDS = [
     {
-      label: "Round 1: Gliding Center",
+      label: "Round 1: Glide & Corners",
       shots: 5,
       targets: [
-        { rx: 0.16, ry: 0.30, radius: 42, pattern: "static", speedX: 0, ampX: 0, bonus: 1 },
-        { rx: 0.84, ry: 0.30, radius: 42, pattern: "static", speedX: 0, ampX: 0, bonus: 1 },
+        { rx: 0.16, ry: 0.30, radius: 42, pattern: "static", bonus: 1 },
+        { rx: 0.84, ry: 0.30, radius: 42, pattern: "static", bonus: 1 },
         { rx: 0.50, ry: 0.58, radius: 42, pattern: "horizontal", speedX: 1.05, ampX: 145, phase: 0, bonus: 1.15 },
       ],
     },
     {
-      label: "Round 2: Bobbing Corners",
+      label: "Round 2: Pendulum & Bob",
       shots: 5,
       targets: [
-        { rx: 0.14, ry: 0.44, radius: 37, pattern: "vertical", speedY: 1.5, ampY: 46, phase: 0, bonus: 1.2 },
-        { rx: 0.86, ry: 0.44, radius: 37, pattern: "vertical", speedY: 1.5, ampY: 46, phase: Math.PI, bonus: 1.2 },
-        { rx: 0.50, ry: 0.34, radius: 35, pattern: "horizontal", speedX: 1.4, ampX: 150, phase: 0.5, bonus: 1.3 },
+        { rx: 0.14, ry: 0.48, radius: 36, pattern: "vertical", speedY: 1.5, ampY: 48, phase: 0, bonus: 1.2 },
+        { rx: 0.86, ry: 0.48, radius: 36, pattern: "vertical", speedY: 1.5, ampY: 48, phase: Math.PI, bonus: 1.2 },
+        { rx: 0.50, ry: 0.62, radius: 35, pattern: "pendulum", speedX: 1.35, maxAngle: 0.92, phase: 0.3, bonus: 1.35 },
       ],
     },
     {
-      label: "Round 3: Crossfire",
+      label: "Round 3: Diagonal & Orbit",
       shots: 6,
       targets: [
-        { rx: 0.30, ry: 0.28, radius: 35, pattern: "horizontal", speedX: 1.5, ampX: 120, phase: 0.4, bonus: 1.4 },
-        { rx: 0.72, ry: 0.56, radius: 36, pattern: "ellipse", speedX: 1.35, ampX: 95, speedY: 1.35, ampY: 42, phase: 2.1, bonus: 1.5 },
-        { rx: 0.50, ry: 0.48, radius: 29, pattern: "horizontal", speedX: 2.15, ampX: 210, phase: 1.2, bonus: 1.8, isBonus: true },
+        { rx: 0.24, ry: 0.46, radius: 34, pattern: "diagonal", speedX: 1.45, ampX: 88, ampY: 54, phase: 0, bonus: 1.4 },
+        { rx: 0.76, ry: 0.46, radius: 34, pattern: "ellipse", speedX: 1.4, ampX: 86, speedY: 1.4, ampY: 44, phase: 1.8, bonus: 1.5 },
+        { rx: 0.50, ry: 0.30, radius: 29, pattern: "horizontal", speedX: 2.1, ampX: 210, phase: 1.1, bonus: 1.8, isBonus: true },
       ],
     },
     {
-      label: "Round 4: Figure-8 Challenge",
+      label: "Round 4: Zigzag & Patrol",
       shots: 6,
       targets: [
-        { rx: 0.15, ry: 0.46, radius: 30, pattern: "vertical", speedY: 2.0, ampY: 54, phase: 0, bonus: 1.7 },
-        { rx: 0.85, ry: 0.46, radius: 30, pattern: "vertical", speedY: 2.0, ampY: 54, phase: Math.PI, bonus: 1.7 },
-        { rx: 0.50, ry: 0.28, radius: 31, pattern: "horizontal", speedX: 2.1, ampX: 180, phase: 0, bonus: 1.8 },
-        { rx: 0.50, ry: 0.56, radius: 28, pattern: "figure8", speedX: 1.55, ampX: 165, speedY: 1.55, ampY: 44, phase: 0.4, bonus: 2.2, isBonus: true },
+        { rx: 0.27, ry: 0.48, radius: 31, pattern: "patrol", speedX: 1.0, ampX: 90, ampY: 50, phase: 0, bonus: 1.6 },
+        { rx: 0.72, ry: 0.48, radius: 31, pattern: "zigzag", speedX: 0.85, ampX: 100, ampY: 46, phase: 0.7, bonus: 1.65 },
+        { rx: 0.50, ry: 0.54, radius: 28, pattern: "figure8", speedX: 1.55, ampX: 170, speedY: 1.55, ampY: 44, phase: 0.4, bonus: 2.1, isBonus: true },
+      ],
+    },
+    {
+      label: "Round 5: Master Mix",
+      shots: 7,
+      targets: [
+        { rx: 0.19, ry: 0.50, radius: 29, pattern: "patrol", speedX: 1.25, ampX: 62, ampY: 52, phase: 0.3, bonus: 1.8 },
+        { rx: 0.81, ry: 0.50, radius: 29, pattern: "diagonal", speedX: 1.8, ampX: 62, ampY: -54, phase: 1.2, bonus: 1.8 },
+        { rx: 0.50, ry: 0.66, radius: 30, pattern: "pendulum", speedX: 1.75, maxAngle: 1.02, phase: 0, bonus: 1.9 },
+        { rx: 0.50, ry: 0.30, radius: 26, pattern: "zigzag", speedX: 1.1, ampX: 185, ampY: 26, phase: 0.2, bonus: 2.4, isBonus: true },
       ],
     },
   ];
@@ -510,6 +519,7 @@
         ampX: t.ampX || 0,
         speedY: (t.speedY || 0) * speedBoost,
         ampY: t.ampY || 0,
+        maxAngle: t.maxAngle || 0.85,
         phase: t.phase || 0,
         bonus: t.bonus + loopCount * 0.3,
         isBonus: Boolean(t.isBonus),
@@ -535,6 +545,10 @@
         : `${prefix} — Cleared!`;
   }
 
+  function triangleWave(u) {
+    return (2 / Math.PI) * Math.asin(Math.sin(u));
+  }
+
   function computeTargetPosition(target, time) {
     const minX = GOAL.left + target.radius + 14;
     const maxX = GOAL.right - target.radius - 14;
@@ -549,6 +563,37 @@
       x += Math.sin(time * target.speedX + phase) * target.ampX;
     } else if (target.pattern === "vertical") {
       y += Math.sin(time * target.speedY + phase) * target.ampY;
+    } else if (target.pattern === "diagonal") {
+      const a = time * target.speedX + phase;
+      x += Math.sin(a) * target.ampX;
+      y += Math.sin(a) * target.ampY;
+    } else if (target.pattern === "pendulum") {
+      const pivotY = GOAL.top + 8;
+      const armLen = Math.max(48, target.baseY - pivotY);
+      const theta = Math.sin(time * target.speedX + phase) * target.maxAngle;
+      x = target.baseX + Math.sin(theta) * armLen;
+      y = pivotY + Math.cos(theta) * armLen;
+    } else if (target.pattern === "zigzag") {
+      const a = time * target.speedX + phase;
+      x += triangleWave(a) * target.ampX;
+      y += triangleWave(a * 3) * target.ampY;
+    } else if (target.pattern === "patrol") {
+      const period = Math.PI * 2;
+      const norm = ((((time * target.speedX + phase) % period) + period) % period) / period;
+      const p = norm * 4;
+      if (p < 1) {
+        x += (-1 + 2 * p) * target.ampX;
+        y -= target.ampY;
+      } else if (p < 2) {
+        x += target.ampX;
+        y += (-1 + 2 * (p - 1)) * target.ampY;
+      } else if (p < 3) {
+        x += (1 - 2 * (p - 2)) * target.ampX;
+        y += target.ampY;
+      } else {
+        x -= target.ampX;
+        y += (1 - 2 * (p - 3)) * target.ampY;
+      }
     } else if (target.pattern === "ellipse") {
       x += Math.sin(time * target.speedX + phase) * target.ampX;
       y += Math.cos(time * target.speedY + phase) * target.ampY;
@@ -1756,55 +1801,95 @@
     const maxX = GOAL.right - target.radius - 14;
     const minY = GOAL.top + target.radius + 12;
     const maxY = GOAL.bottom - target.radius - 12;
+    const clampPt = (px, py) => ({
+      x: Math.max(minX, Math.min(maxX, px)),
+      y: Math.max(minY, Math.min(maxY, py)),
+    });
 
     ctx.save();
     ctx.strokeStyle = target.isBonus
       ? "rgba(255, 207, 77, 0.28)"
-      : "rgba(255, 255, 255, 0.18)";
+      : "rgba(255, 255, 255, 0.19)";
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 7]);
     ctx.beginPath();
 
+    const drawEndDots = (a, b) => {
+      ctx.setLineDash([]);
+      ctx.fillStyle = target.isBonus ? "rgba(255, 207, 77, 0.58)" : "rgba(255, 255, 255, 0.36)";
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 3, 0, Math.PI * 2);
+      ctx.arc(b.x, b.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
     if (target.pattern === "horizontal") {
+      const a = clampPt(target.baseX - target.ampX, target.baseY);
+      const b = clampPt(target.baseX + target.ampX, target.baseY);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      drawEndDots(a, b);
+    } else if (target.pattern === "vertical") {
+      const a = clampPt(target.baseX, target.baseY - target.ampY);
+      const b = clampPt(target.baseX, target.baseY + target.ampY);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      drawEndDots(a, b);
+    } else if (target.pattern === "diagonal") {
+      const a = clampPt(target.baseX - target.ampX, target.baseY - target.ampY);
+      const b = clampPt(target.baseX + target.ampX, target.baseY + target.ampY);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      drawEndDots(a, b);
+    } else if (target.pattern === "pendulum") {
+      const pivotY = GOAL.top + 8;
+      const armLen = Math.max(48, target.baseY - pivotY);
+      const steps = 28;
+      for (let i = 0; i <= steps; i++) {
+        const theta = -target.maxAngle + (i / steps) * target.maxAngle * 2;
+        const pt = clampPt(target.baseX + Math.sin(theta) * armLen, pivotY + Math.cos(theta) * armLen);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+      // Crossbar pivot anchor pin
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+      ctx.beginPath();
+      ctx.arc(target.baseX, pivotY, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (target.pattern === "patrol") {
       const lx = Math.max(minX, target.baseX - target.ampX);
       const rx = Math.min(maxX, target.baseX + target.ampX);
-      ctx.moveTo(lx, target.baseY);
-      ctx.lineTo(rx, target.baseY);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.fillStyle = target.isBonus ? "rgba(255, 207, 77, 0.55)" : "rgba(255, 255, 255, 0.35)";
-      ctx.beginPath();
-      ctx.arc(lx, target.baseY, 3, 0, Math.PI * 2);
-      ctx.arc(rx, target.baseY, 3, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (target.pattern === "vertical") {
       const ty = Math.max(minY, target.baseY - target.ampY);
       const by = Math.min(maxY, target.baseY + target.ampY);
-      ctx.moveTo(target.baseX, ty);
-      ctx.lineTo(target.baseX, by);
+      ctx.rect(lx, ty, rx - lx, by - ty);
       ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.fillStyle = target.isBonus ? "rgba(255, 207, 77, 0.55)" : "rgba(255, 255, 255, 0.35)";
-      ctx.beginPath();
-      ctx.arc(target.baseX, ty, 3, 0, Math.PI * 2);
-      ctx.arc(target.baseX, by, 3, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (target.pattern === "ellipse" || target.pattern === "figure8") {
-      const steps = 40;
+    } else if (target.pattern === "zigzag") {
+      const steps = 60;
       for (let i = 0; i <= steps; i++) {
         const a = (i / steps) * Math.PI * 2;
-        const px = Math.max(minX, Math.min(maxX, target.baseX + Math.sin(a) * target.ampX));
-        const py = Math.max(
-          minY,
-          Math.min(
-            maxY,
-            target.baseY + (target.pattern === "figure8" ? Math.sin(a * 2) : Math.cos(a)) * target.ampY
-          )
+        const pt = clampPt(
+          target.baseX + triangleWave(a) * target.ampX,
+          target.baseY + triangleWave(a * 3) * target.ampY
         );
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+    } else if (target.pattern === "ellipse" || target.pattern === "figure8") {
+      const steps = 44;
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const pt = clampPt(
+          target.baseX + Math.sin(a) * target.ampX,
+          target.baseY + (target.pattern === "figure8" ? Math.sin(a * 2) : Math.cos(a)) * target.ampY
+        );
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
       }
       ctx.stroke();
     }
@@ -1852,8 +1937,15 @@
         ctx.restore();
       }
 
-      // Subtle hanging strap to crossbar for static/horizontal targets
-      if (target.pattern === "static" || target.pattern === "horizontal") {
+      // Hanging strap (real pivoting rope for pendulum targets!)
+      if (target.pattern === "pendulum") {
+        ctx.strokeStyle = target.isBonus ? "rgba(255, 207, 77, 0.55)" : "rgba(255, 255, 255, 0.45)";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(target.baseX, GOAL.top + 8);
+        ctx.lineTo(target.x, target.y);
+        ctx.stroke();
+      } else if (target.pattern === "static" || target.pattern === "horizontal") {
         ctx.strokeStyle = target.isBonus ? "rgba(255, 207, 77, 0.32)" : "rgba(255, 255, 255, 0.24)";
         ctx.lineWidth = 2;
         ctx.beginPath();
