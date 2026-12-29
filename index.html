@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="description" content="Target Soccer — precision shooting soccer game built with HTML5 Canvas, CSS3, and JavaScript." />
-  <title>Target Soccer — Phase 14</title>
+  <title>Target Soccer — Phase 15</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -90,7 +90,7 @@
       <!-- 6. Start Screen Overlay -->
       <section class="overlay" id="startOverlay" role="dialog" aria-modal="true" aria-labelledby="startTitle">
         <div class="overlay-card">
-          <div class="badge">PHASE 14</div>
+          <div class="badge">PHASE 15</div>
           <h1 class="game-title" id="startTitle">TARGET<br /><span>SOCCER</span></h1>
           <p class="game-subtitle">Line up the reticle, charge your shot in the sweet spot, and smash every target.</p>
           <div class="tips-grid">
@@ -114,7 +114,39 @@
         </div>
       </section>
 
-      <!-- 7. Game Over / Full Time Overlay -->
+      <!-- 7. Level Complete / Transition Overlay -->
+      <section class="overlay" id="levelCompleteOverlay" role="dialog" aria-modal="true" aria-labelledby="lvlCompleteTitle" hidden>
+        <div class="overlay-card">
+          <div class="badge" id="lvlCompleteBadge">LEVEL CLEAR</div>
+          <h2 class="end-title" id="lvlCompleteTitle">Level 1 Complete!</h2>
+          <p class="game-subtitle next-preview" id="lvlNextPreview">Up Next: Level 2 — Pendulum &amp; Bob</p>
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span class="stat-label">LEVEL PTS</span>
+              <span class="stat-value" id="lvlStatRound">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">BALL BONUS</span>
+              <span class="stat-value accent" id="lvlStatBall">+0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">TIME BONUS</span>
+              <span class="stat-value sky-stat" id="lvlStatTime">+0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">TOTAL SCORE</span>
+              <span class="stat-value gold" id="lvlStatTotal">0</span>
+            </div>
+          </div>
+          <button class="primary-btn" id="btnNextLevel" type="button">START LEVEL 2 →</button>
+          <div class="auto-next-wrap" aria-hidden="true">
+            <div class="auto-next-bar" id="autoNextBar"></div>
+          </div>
+          <div class="auto-next-hint" id="autoNextHint">Auto-advancing in 4s…</div>
+        </div>
+      </section>
+
+      <!-- 8. Game Over / Full Time Overlay -->
       <section class="overlay" id="gameOverOverlay" role="dialog" aria-modal="true" aria-labelledby="endTitle" hidden>
         <div class="overlay-card">
           <div class="badge" id="endBadge">FULL TIME</div>

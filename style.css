@@ -625,6 +625,43 @@ body::before {
   text-shadow: 0 0 16px var(--gold-glow);
 }
 
+.stat-value.sky-stat {
+  color: #69dcff;
+  text-shadow: 0 0 14px rgba(105, 220, 255, 0.35);
+}
+
+.next-preview {
+  margin-top: -8px;
+  margin-bottom: 16px;
+  color: rgba(185, 232, 250, 0.9);
+  font-weight: 600;
+}
+
+.auto-next-wrap {
+  margin-top: 12px;
+  height: 4px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+
+.auto-next-bar {
+  height: 100%;
+  width: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #69dcff);
+  transform-origin: left center;
+  transition: transform 0.1s linear;
+}
+
+.auto-next-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
 /* Primary CTA Button with shimmer sweep */
 .primary-btn {
   position: relative;

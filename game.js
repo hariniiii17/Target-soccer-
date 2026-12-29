@@ -236,6 +236,7 @@
   const objectiveText = document.getElementById("objectiveText");
 
   const startOverlay = document.getElementById("startOverlay");
+  const levelCompleteOverlay = document.getElementById("levelCompleteOverlay");
   const gameOverOverlay = document.getElementById("gameOverOverlay");
   const roundBanner = document.getElementById("roundBanner");
   const bannerSub = document.getElementById("bannerSub");
@@ -243,7 +244,18 @@
 
   const btnStart = document.getElementById("btnStart");
   const btnTutorial = document.getElementById("btnTutorial");
+  const btnNextLevel = document.getElementById("btnNextLevel");
   const btnPlayAgain = document.getElementById("btnPlayAgain");
+
+  const lvlCompleteBadge = document.getElementById("lvlCompleteBadge");
+  const lvlCompleteTitle = document.getElementById("lvlCompleteTitle");
+  const lvlNextPreview = document.getElementById("lvlNextPreview");
+  const lvlStatRound = document.getElementById("lvlStatRound");
+  const lvlStatBall = document.getElementById("lvlStatBall");
+  const lvlStatTime = document.getElementById("lvlStatTime");
+  const lvlStatTotal = document.getElementById("lvlStatTotal");
+  const autoNextBar = document.getElementById("autoNextBar");
+  const autoNextHint = document.getElementById("autoNextHint");
   const btnMute = document.getElementById("btnMute");
   const muteIcon = document.getElementById("muteIcon");
   const btnRestart = document.getElementById("btnRestart");
@@ -430,6 +442,8 @@
     bullseyes: 0,
     elapsed: 0,
     transitionTimer: 0,
+    transitionDuration: 4.0,
+    lastLevelSummary: null,
     shakeTime: 0,
     shakeStrength: 0,
 
@@ -766,6 +780,7 @@
     state.aimY = GOAL.top + GOAL.height * 0.38;
 
     startOverlay.hidden = true;
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
     gameOverOverlay.hidden = true;
     roundBanner.hidden = true;
 
@@ -796,6 +811,7 @@
     state.aimY = GOAL.top + GOAL.height * 0.45;
 
     startOverlay.hidden = true;
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
     gameOverOverlay.hidden = true;
     roundBanner.hidden = true;
 
@@ -814,8 +830,56 @@
     roundBanner.hidden = true;
   }
 
+  function advanceToNextLevel() {
+    if (state.phase !== "roundTransition") return;
+    hideRoundBanner();
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
+    if (state.tutorialMode) {
+      loadRound(0);
+    } else {
+      loadRound(state.roundIndex + 1);
+    }
+    state.phase = "aim";
+    showRoundBanner(
+      state.roundIndex === 1 ? "LEVEL 2" : `LEVEL ${state.roundIndex + 1}`,
+      ROUNDS[state.roundIndex % ROUNDS.length].label.replace(/^Round \d+:\s*/i, "")
+    );
+    window.setTimeout(() => {
+      if (state.phase === "aim") hideRoundBanner();
+    }, 1050);
+  }
+
+  function showLevelCompleteScreen({ badge, title, nextPreview, nextBtnLabel, roundPts, ballBonus, timeBonus }) {
+    state.lastLevelSummary = {
+      completedLevel: state.tutorialMode ? "Tutorial" : `Level ${state.roundIndex + 1}`,
+      nextLevel: state.tutorialMode ? "Level 1" : `Level ${state.roundIndex + 2}`,
+      roundScore: roundPts,
+      ballBonus,
+      timeBonus,
+      totalScore: state.score,
+    };
+
+    hideRoundBanner();
+    if (levelCompleteOverlay) {
+      lvlCompleteBadge.textContent = badge;
+      lvlCompleteTitle.textContent = title;
+      lvlNextPreview.textContent = nextPreview;
+      lvlStatRound.textContent = String(roundPts);
+      lvlStatBall.textContent = `+${ballBonus}`;
+      lvlStatTime.textContent = `+${timeBonus}`;
+      lvlStatTotal.textContent = String(state.score);
+      btnNextLevel.textContent = nextBtnLabel;
+      autoNextBar.style.transform = "scaleX(1)";
+      autoNextHint.textContent = `Auto-advancing in ${Math.ceil(state.transitionDuration)}s…`;
+      levelCompleteOverlay.hidden = false;
+    } else {
+      showRoundBanner(badge, title);
+    }
+  }
+
   function endGame(reason = "shots") {
     state.phase = "gameover";
+    if (levelCompleteOverlay) levelCompleteOverlay.hidden = true;
     sfx.playWhistle();
 
     if (state.score > state.bestScore) {
@@ -1169,6 +1233,8 @@
       e.preventDefault();
       if (state.phase === "menu" || state.phase === "gameover") {
         startNewGame();
+      } else if (state.phase === "roundTransition") {
+        advanceToNextLevel();
       } else if (state.phase === "aim" && !loop.paused) {
         state.inputMode = "keyboard";
         beginCharge("keyboard");
@@ -1221,6 +1287,7 @@
 
   btnStart.addEventListener("click", startNewGame);
   if (btnTutorial) btnTutorial.addEventListener("click", startTutorial);
+  if (btnNextLevel) btnNextLevel.addEventListener("click", advanceToNextLevel);
   btnPlayAgain.addEventListener("click", startNewGame);
   btnRestart.addEventListener("click", startNewGame);
   btnMute.addEventListener("click", handleMuteToggle);
@@ -1440,14 +1507,25 @@
     const aliveCount = state.targets.filter((t) => t.alive).length;
 
     if (aliveCount === 0) {
+      const roundPtsBeforeBonus = state.roundScore;
+      state.transitionDuration = 4.0;
+      state.transitionTimer = state.transitionDuration;
+      state.phase = "roundTransition";
+      state.player.pose = "celebrate";
+
       if (state.tutorialMode) {
         const tutBonus = 150;
         addPoints(tutBonus, { reason: "tutorialClear" });
-        spawnPopup(GOAL.centerX, GOAL.top + 86, `TUTORIAL BONUS +${tutBonus}`, "#69dcff", 1.2);
-        state.phase = "roundTransition";
-        state.transitionTimer = 1.9;
-        state.player.pose = "celebrate";
-        showRoundBanner("TUTORIAL COMPLETE!", "Round 1");
+        const nextLabel = ROUNDS[0].label.replace(/^Round \d+:\s*/i, "");
+        showLevelCompleteScreen({
+          badge: "TUTORIAL COMPLETE",
+          title: "Ready for Kickoff!",
+          nextPreview: `Up Next: Level 1 — ${nextLabel}`,
+          nextBtnLabel: "START LEVEL 1 →",
+          roundPts: roundPtsBeforeBonus,
+          ballBonus: tutBonus,
+          timeBonus: 0,
+        });
         sfx.playTargetHit(true);
         updateHUD();
         return;
@@ -1459,15 +1537,24 @@
       const bonus = ballBonus + timeBonus;
       if (bonus > 0) {
         addPoints(bonus, { reason: "clearBonus" });
-        spawnPopup(GOAL.centerX, GOAL.top + 80, `CLEAR BONUS +${bonus}`, "#38e89e", 1.25);
-        if (timeBonus > 0) {
-          spawnPopup(GOAL.centerX, GOAL.top + 114, `TIME BONUS +${timeBonus}`, "#69dcff", 0.92);
-        }
       }
-      state.phase = "roundTransition";
-      state.transitionTimer = 1.65;
-      state.player.pose = "celebrate";
-      showRoundBanner("ROUND CLEAR!", `Round ${state.roundIndex + 2}`);
+      const completedNum = state.roundIndex + 1;
+      const nextNum = completedNum + 1;
+      const nextDef = ROUNDS[(state.roundIndex + 1) % ROUNDS.length];
+      const nextTitle = nextDef.label.replace(/^Round \d+:\s*/i, "");
+      const isOvertime = state.roundIndex + 1 >= ROUNDS.length;
+
+      showLevelCompleteScreen({
+        badge: isOvertime ? "OVERTIME CLEAR" : `LEVEL ${completedNum} CLEAR`,
+        title: `Level ${completedNum} Complete!`,
+        nextPreview: isOvertime
+          ? `Up Next: Overtime Level ${nextNum} — ${nextTitle}`
+          : `Up Next: Level ${nextNum} — ${nextTitle}`,
+        nextBtnLabel: `START LEVEL ${nextNum} →`,
+        roundPts: roundPtsBeforeBonus,
+        ballBonus,
+        timeBonus,
+      });
       sfx.playTargetHit(true);
       updateHUD();
       return;
@@ -1664,17 +1751,16 @@
       }
     }
 
-    // Round transition timer
+    // Level complete auto-transition timer & progress bar
     if (state.phase === "roundTransition") {
-      state.transitionTimer -= dt;
+      state.transitionTimer = Math.max(0, state.transitionTimer - dt);
+      if (autoNextBar && autoNextHint) {
+        const ratio = state.transitionTimer / Math.max(0.01, state.transitionDuration);
+        autoNextBar.style.transform = `scaleX(${ratio.toFixed(3)})`;
+        autoNextHint.textContent = `Auto-advancing in ${Math.max(1, Math.ceil(state.transitionTimer))}s…`;
+      }
       if (state.transitionTimer <= 0) {
-        hideRoundBanner();
-        if (state.tutorialMode) {
-          loadRound(0);
-        } else {
-          loadRound(state.roundIndex + 1);
-        }
-        state.phase = "aim";
+        advanceToNextLevel();
       }
     }
 
@@ -3203,6 +3289,8 @@
     isInsideGoal,
     isTutorialMode: () => state.tutorialMode,
     startTutorial,
+    advanceToNextLevel,
+    getLastLevelSummary: () => (state.lastLevelSummary ? { ...state.lastLevelSummary } : null),
     getPlayerState: () => ({ ...state.player }),
     getBallState: () => ({ ...state.ball }),
     getInputState: () => ({
